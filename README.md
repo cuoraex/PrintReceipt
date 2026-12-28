@@ -3,7 +3,7 @@
 [![App Version](https://img.shields.io/github/v/release/cuoraex/PrintReceipt?style=for-the-badge&logo=github&label=APP&color=2ea043)](https://github.com/cuoraex/PrintReceipt/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/cuoraex/PrintReceipt/total?style=for-the-badge&label=DOWNLOADS&color=9c9c1c)](https://github.com/cuoraex/PrintReceipt/releases)
 
-Aplikasi cetak struk thermal Bluetooth **100% offline** untuk usaha konter (Bukti Transfer, Struk Penjualan, Token Listrik, dan Tagihan) berbasis **Flutter & Material 3**.
+Aplikasi cetak struk thermal Bluetooth **100% offline** untuk usaha konter & **Toko UMKM** (Bukti Transfer, Struk Penjualan, Token Listrik, dan Tagihan) berbasis **Flutter & Material 3**.
 
 ---
 
