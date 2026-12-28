@@ -464,16 +464,16 @@ class _ReportScreenState extends State<ReportScreen> {
                           child: Row(
                             children: [
                               Container(
-                                width: 40,
-                                height: 40,
+                                width: 42,
+                                height: 42,
                                 decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
+                                  borderRadius: BorderRadius.circular(14),
                                   color: record.type.containerColor,
                                 ),
                                 child: Icon(
                                   record.type.icon,
                                   color: record.type.color,
-                                  size: 19,
+                                  size: 21,
                                 ),
                               ),
                               const SizedBox(width: 12),
