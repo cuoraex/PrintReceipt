@@ -979,6 +979,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         M3FilledButton(
           label: 'Simpan Setelan',
           icon: Icons.check_rounded,
+          color: AppColors.isDark ? AppColors.lime : null,
+          foregroundColor: AppColors.isDark ? AppColors.onLime : null,
           onPressed: _saveSettings,
         ),
         const SizedBox(height: 14),
