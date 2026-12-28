@@ -46,8 +46,6 @@ Cocok buat kamu yang punya konter pulsa, agen PPOB/bank, warung, atau Toko UMKM 
 3. Pairing printer thermal Bluetooth lewat setelan HP terlebih dahulu.
 4. Buka **PrintReceipt**, masuk ke menu **Printer**, hubungkan printer, dan langsung mulai cetak struk.
 
-> *Catatan: Badge versi dan jumlah unduhan di bagian atas akan otomatis terisi setelah rilis pertama (misalnya `v1.0.0`) dipublikasikan di GitHub.*
-
 ---
 
 ## Teknologi yang Dipakai
