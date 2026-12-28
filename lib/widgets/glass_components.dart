@@ -422,7 +422,7 @@ class GlassTextField extends StatelessWidget {
             ),
             errorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppColors.rose, width: 1.1),
+              borderSide: BorderSide(color: AppColors.rose, width: 1.1),
             ),
           ),
         ),

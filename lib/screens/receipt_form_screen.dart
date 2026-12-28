@@ -694,7 +694,7 @@ class _BillItemRow extends StatelessWidget {
               if (canDelete)
                 IconButton(
                   onPressed: onDelete,
-                  icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.rose),
+                  icon: Icon(Icons.close_rounded, size: 18, color: AppColors.rose),
                   visualDensity: VisualDensity.compact,
                 ),
             ],

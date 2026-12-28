@@ -363,11 +363,11 @@ class _PrinterScreenState extends State<PrinterScreen> {
                   Container(
                     width: 38,
                     height: 38,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: AppColors.tertiaryContainer,
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.straighten_rounded,
                       color: AppColors.tertiary,
                       size: 19,
