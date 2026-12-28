@@ -6,6 +6,7 @@
 **PrintReceipt** adalah aplikasi cetak struk thermal Bluetooth **100% offline** yang dibuat khusus untuk **usaha konter** dan **Toko UMKM** di Indonesia.
 
 ---
+Hanya di optimasi untuk kawasan Indonesia
 
 ## Aplikasi Ini Buat Apa?
 
