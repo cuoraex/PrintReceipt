@@ -90,6 +90,7 @@ class ReceiptRecord {
     this.accountNumber = '',
     this.customerName = '',
     this.referenceNumber = '',
+    this.externalRef = '',
     this.tokenCode = '',
     this.kwhInfo = '',
     this.notes = '',
@@ -109,6 +110,7 @@ class ReceiptRecord {
   final String accountNumber;
   final String customerName;
   final String referenceNumber;
+  final String externalRef;
 
   // Token Listrik metadata
   final String tokenCode;
@@ -132,6 +134,7 @@ class ReceiptRecord {
     'accountNumber': accountNumber,
     'customerName': customerName,
     'referenceNumber': referenceNumber,
+    'externalRef': externalRef,
     'tokenCode': tokenCode,
     'kwhInfo': kwhInfo,
     'notes': notes,
@@ -157,6 +160,7 @@ class ReceiptRecord {
       accountNumber: json['accountNumber'] as String? ?? '',
       customerName: json['customerName'] as String? ?? '',
       referenceNumber: json['referenceNumber'] as String? ?? '',
+      externalRef: json['externalRef'] as String? ?? '',
       tokenCode: json['tokenCode'] as String? ?? '',
       kwhInfo: json['kwhInfo'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
@@ -181,11 +185,11 @@ enum AppThemeMode {
 }
 
 enum AppThemePalette {
+  sageMint,
   electricLime,
   warmAmber,
   terracotta,
   softCoral,
-  sageMint,
   champagne;
 
   String get label => switch (this) {
@@ -208,6 +212,58 @@ enum StoreNameSize {
   };
 }
 
+enum AdminFeeMode {
+  fixed,
+  dynamic;
+
+  String get label => switch (this) {
+    AdminFeeMode.fixed => 'Admin Tetap',
+    AdminFeeMode.dynamic => 'Admin Dinamis',
+  };
+}
+
+class AdminFeeTier {
+  const AdminFeeTier({
+    required this.id,
+    required this.minAmount,
+    required this.maxAmount,
+    required this.fee,
+  });
+
+  final String id;
+  final int minAmount;
+  final int maxAmount;
+  final int fee;
+
+  AdminFeeTier copyWith({
+    String? id,
+    int? minAmount,
+    int? maxAmount,
+    int? fee,
+  }) =>
+      AdminFeeTier(
+        id: id ?? this.id,
+        minAmount: minAmount ?? this.minAmount,
+        maxAmount: maxAmount ?? this.maxAmount,
+        fee: fee ?? this.fee,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'minAmount': minAmount,
+        'maxAmount': maxAmount,
+        'fee': fee,
+      };
+
+  factory AdminFeeTier.fromJson(Map<String, dynamic> json) => AdminFeeTier(
+        id: json['id'] as String? ??
+            DateTime.now().microsecondsSinceEpoch.toString(),
+        minAmount: (json['minAmount'] as num?)?.toInt() ?? 0,
+        maxAmount: (json['maxAmount'] as num?)?.toInt() ?? 0,
+        fee: (json['fee'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class CounterSettings {
   const CounterSettings({
     this.storeName = '',
@@ -223,7 +279,9 @@ class CounterSettings {
     this.defaultBillFee = 0,
     this.storeNameSize = StoreNameSize.large,
     this.showAdmin = false,
-    this.themePalette = AppThemePalette.electricLime,
+    this.adminFeeMode = AdminFeeMode.fixed,
+    this.adminFeeTiers = const [],
+    this.themePalette = AppThemePalette.sageMint,
     this.themeMode = AppThemeMode.light,
   });
 
@@ -240,8 +298,29 @@ class CounterSettings {
   final int defaultBillFee;
   final StoreNameSize storeNameSize;
   final bool showAdmin;
+  final AdminFeeMode adminFeeMode;
+  final List<AdminFeeTier> adminFeeTiers;
   final AppThemePalette themePalette;
   final AppThemeMode themeMode;
+
+  /// Resolves the automatic admin fee for a transaction based on [showAdmin],
+  /// [adminFeeMode] (`fixed` vs `dynamic` tiered ranges), and [amount].
+  int resolveAdminFee(ReceiptType type, int amount) {
+    if (!showAdmin || type == ReceiptType.penjualan) return 0;
+    if (adminFeeMode == AdminFeeMode.dynamic && adminFeeTiers.isNotEmpty) {
+      for (final tier in adminFeeTiers) {
+        if (amount >= tier.minAmount && amount <= tier.maxAmount) {
+          return tier.fee;
+        }
+      }
+    }
+    return switch (type) {
+      ReceiptType.transfer => defaultTransferFee,
+      ReceiptType.penjualan => 0,
+      ReceiptType.tokenListrik => defaultTokenFee,
+      ReceiptType.tagihan => defaultBillFee,
+    };
+  }
 
   CounterSettings copyWith({
     String? storeName,
@@ -257,6 +336,8 @@ class CounterSettings {
     int? defaultBillFee,
     StoreNameSize? storeNameSize,
     bool? showAdmin,
+    AdminFeeMode? adminFeeMode,
+    List<AdminFeeTier>? adminFeeTiers,
     AppThemePalette? themePalette,
     AppThemeMode? themeMode,
   }) {
@@ -274,6 +355,8 @@ class CounterSettings {
       defaultBillFee: defaultBillFee ?? this.defaultBillFee,
       storeNameSize: storeNameSize ?? this.storeNameSize,
       showAdmin: showAdmin ?? this.showAdmin,
+      adminFeeMode: adminFeeMode ?? this.adminFeeMode,
+      adminFeeTiers: adminFeeTiers ?? this.adminFeeTiers,
       themePalette: themePalette ?? this.themePalette,
       themeMode: themeMode ?? this.themeMode,
     );
@@ -293,6 +376,8 @@ class CounterSettings {
     'defaultBillFee': defaultBillFee,
     'storeNameSize': storeNameSize.name,
     'showAdmin': showAdmin,
+    'adminFeeMode': adminFeeMode.name,
+    'adminFeeTiers': adminFeeTiers.map((e) => e.toJson()).toList(),
     'themePalette': themePalette.name,
     'themeMode': themeMode.name,
   };
@@ -303,10 +388,21 @@ class CounterSettings {
       (e) => e.name == storeSizeName,
       orElse: () => StoreNameSize.large,
     );
-    final paletteName = json['themePalette'] as String? ?? 'electricLime';
+    final adminModeName = json['adminFeeMode'] as String? ?? 'fixed';
+    final adminFeeMode = AdminFeeMode.values.firstWhere(
+      (e) => e.name == adminModeName,
+      orElse: () => AdminFeeMode.fixed,
+    );
+    final rawTiers = json['adminFeeTiers'] as List<dynamic>? ?? const [];
+    final adminFeeTiers = rawTiers
+        .whereType<Map<String, dynamic>>()
+        .map(AdminFeeTier.fromJson)
+        .toList()
+      ..sort((a, b) => a.minAmount.compareTo(b.minAmount));
+    final paletteName = json['themePalette'] as String? ?? 'sageMint';
     final themePalette = AppThemePalette.values.firstWhere(
       (e) => e.name == paletteName,
-      orElse: () => AppThemePalette.electricLime,
+      orElse: () => AppThemePalette.sageMint,
     );
     final modeName = json['themeMode'] as String? ?? 'light';
     final themeMode = AppThemeMode.values.firstWhere(
@@ -327,6 +423,8 @@ class CounterSettings {
       defaultBillFee: (json['defaultBillFee'] as num?)?.toInt() ?? 0,
       storeNameSize: storeNameSize,
       showAdmin: json['showAdmin'] as bool? ?? false,
+      adminFeeMode: adminFeeMode,
+      adminFeeTiers: adminFeeTiers,
       themePalette: themePalette,
       themeMode: themeMode,
     );

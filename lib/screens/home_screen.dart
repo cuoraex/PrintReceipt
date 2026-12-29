@@ -91,23 +91,13 @@ class _HomeScreenState extends State<HomeScreen> {
     ReceiptType type,
   ) {
     final settings = controller.settings;
-    final defaultAdmin = switch (type) {
-      ReceiptType.transfer => settings.defaultTransferFee,
-      ReceiptType.penjualan => 0,
-      ReceiptType.tokenListrik => settings.defaultTokenFee,
-      ReceiptType.tagihan => settings.defaultBillFee,
-    };
+    final defaultAdmin = settings.resolveAdminFee(type, parsed.amount);
 
-    final prefix = switch (type) {
-      ReceiptType.transfer => 'TRF',
-      ReceiptType.penjualan => 'PJ',
-      ReceiptType.tokenListrik => 'PLN',
-      ReceiptType.tagihan => 'TAG',
-    };
     final now = DateTime.now();
-    final ref = parsed.referenceNumber.isNotEmpty
-        ? parsed.referenceNumber
-        : '$prefix-${(now.millisecondsSinceEpoch % 1000000).toString().padLeft(6, '0')}';
+    final ref = ReceiptFormatter.generateReceiptId(
+      type,
+      existingIds: controller.receipts.map((r) => r.referenceNumber),
+    );
 
     final provider = parsed.provider.isNotEmpty
         ? parsed.provider
@@ -128,6 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
       accountNumber: parsed.accountNumber,
       customerName: parsed.customerName,
       referenceNumber: ref,
+      externalRef: parsed.referenceNumber,
       tokenCode: parsed.tokenCode,
       kwhInfo: parsed.kwhInfo,
       notes: parsed.notes,
@@ -594,24 +585,54 @@ class _HomeScreenState extends State<HomeScreen> {
             if (_isScanning)
               Positioned.fill(
                 child: ColoredBox(
-                  color: Colors.white.withValues(alpha: 0.72),
+                  color: Colors.black
+                      .withValues(alpha: AppColors.isDark ? 0.55 : 0.32),
                   child: Center(
-                    child: M3Card(
-                      borderRadius: 24,
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-                      color: AppColors.primaryContainer,
-                      elevation: 1,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 40),
+                      padding: const EdgeInsets.fromLTRB(28, 24, 28, 22),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(color: AppColors.outlineVariant),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.16),
+                            blurRadius: 28,
+                            offset: const Offset(0, 10),
+                            spreadRadius: -8,
+                          ),
+                        ],
+                      ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const CircularProgressIndicator(strokeWidth: 2.5),
-                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              color: AppColors.secondary,
+                              backgroundColor: AppColors.limeContainer,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
                           Text(
                             'Membaca screenshot...',
+                            textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.onPrimaryContainer,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Mohon tunggu sebentar',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.inkMuted,
                             ),
                           ),
                         ],
@@ -714,13 +735,16 @@ class _InlineMetric extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: accentColor ?? AppColors.ink,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: accentColor ?? AppColors.ink,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
         const SizedBox(height: 2),

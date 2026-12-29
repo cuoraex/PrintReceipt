@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/services.dart';
 
 import '../models/receipt_record.dart';
@@ -49,6 +51,39 @@ class ReceiptFormatter {
     final cleaned = raw.replaceAll(RegExp(r'[^0-9]'), '');
     if (cleaned.isEmpty) return 0;
     return int.tryParse(cleaned) ?? 0;
+  }
+
+  static final Random _rng = Random.secure();
+  static const _idAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+  /// Generates a short, readable, cryptographically random transaction ID
+  /// (e.g. `TRF-7K4M9P`) using unambiguous characters (no 0/O or 1/I) and
+  /// guarantees it does not collide with any ID in [existingIds].
+  static String generateReceiptId(
+    ReceiptType type, {
+    Iterable<String> existingIds = const [],
+  }) {
+    final prefix = switch (type) {
+      ReceiptType.transfer => 'TRF',
+      ReceiptType.penjualan => 'PJ',
+      ReceiptType.tokenListrik => 'PLN',
+      ReceiptType.tagihan => 'TAG',
+    };
+    final used = existingIds.map((e) => e.toUpperCase()).toSet();
+    for (int attempt = 0; attempt < 100; attempt++) {
+      final code = List.generate(
+        6,
+        (_) => _idAlphabet[_rng.nextInt(_idAlphabet.length)],
+      ).join();
+      final candidate = '$prefix-$code';
+      if (!used.contains(candidate.toUpperCase())) return candidate;
+    }
+    // Ultra-rare fallback: extend length to 8 chars for extra entropy.
+    final code = List.generate(
+      8,
+      (_) => _idAlphabet[_rng.nextInt(_idAlphabet.length)],
+    ).join();
+    return '$prefix-$code';
   }
 
   static String formatTokenCode(String raw) {
@@ -186,10 +221,6 @@ class ReceiptFormatter {
     out.writeln(_centerLine(dateTimeFull(record.createdAt), width));
     out.writeln(line);
 
-    if (record.referenceNumber.isNotEmpty) {
-      writeColonRow('NO. REF', record.referenceNumber);
-    }
-
     if (record.type == ReceiptType.transfer) {
       if (record.provider.isNotEmpty) {
         writeColonRow('BANK', record.provider);
@@ -199,6 +230,9 @@ class ReceiptFormatter {
       }
       if (record.accountNumber.isNotEmpty) {
         writeColonRow('TUJUAN', record.accountNumber);
+      }
+      if (record.externalRef.isNotEmpty) {
+        writeColonRow('SN', record.externalRef);
       }
     } else if (record.type == ReceiptType.tokenListrik) {
       if (record.accountNumber.isNotEmpty) {
@@ -251,7 +285,13 @@ class ReceiptFormatter {
         writeColonRow('NAMA', record.customerName);
       }
       if (record.accountNumber.isNotEmpty) {
-        writeColonRow('NO.TAG', record.accountNumber);
+        writeColonRow('IDPEL', record.accountNumber);
+      }
+      if (record.kwhInfo.isNotEmpty) {
+        writeColonRow('BL/TH', record.kwhInfo);
+      }
+      if (record.externalRef.isNotEmpty) {
+        writeColonRow('SN', record.externalRef);
       }
       if (record.items.isNotEmpty) {
         out.writeln(line);
@@ -283,6 +323,9 @@ class ReceiptFormatter {
 
     out.writeln();
     out.writeln(_centerLine('** TRANSAKSI BERHASIL **', width));
+    if (record.referenceNumber.isNotEmpty) {
+      out.writeln(_centerLine('ID: ${record.referenceNumber}', width));
+    }
     return out.toString().trimRight();
   }
 

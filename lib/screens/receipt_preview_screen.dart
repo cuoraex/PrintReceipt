@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/app_controller.dart';
@@ -10,6 +9,7 @@ import '../services/bluetooth_printer_service.dart';
 import '../services/receipt_formatter.dart';
 import '../theme/material3_theme.dart';
 import '../widgets/m3_components.dart';
+import 'admin_fee_settings_screen.dart';
 
 class ReceiptPreviewScreen extends StatefulWidget {
   const ReceiptPreviewScreen({
@@ -65,6 +65,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     String? customerName,
     String? accountNumber,
     String? referenceNumber,
+    String? externalRef,
     int? amount,
     int? adminFee,
     String? tokenCode,
@@ -75,8 +76,13 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     final nextCustomer = customerName ?? _record.customerName;
     final nextAccount = accountNumber ?? _record.accountNumber;
     final nextRef = referenceNumber ?? _record.referenceNumber;
+    final nextExternalRef = externalRef ?? _record.externalRef;
     final nextAmount = amount ?? _record.amount;
-    final nextAdmin = adminFee ?? _record.adminFee;
+    final nextAdmin = adminFee ??
+        (amount != null
+            ? widget.controller.settings
+                .resolveAdminFee(_record.type, nextAmount)
+            : _record.adminFee);
     final nextToken = tokenCode ?? _record.tokenCode;
     final nextKwh = kwhInfo ?? _record.kwhInfo;
     final nextNotes = notes ?? _record.notes;
@@ -101,6 +107,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
         accountNumber: nextAccount,
         customerName: nextCustomer,
         referenceNumber: nextRef,
+        externalRef: nextExternalRef,
         tokenCode: nextToken,
         kwhInfo: nextKwh,
         notes: nextNotes,
@@ -152,6 +159,13 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => _HeaderSettingsSheet(controller: widget.controller),
     );
+    if (!mounted) return;
+    final resolvedAdmin = widget.controller.settings
+        .resolveAdminFee(_record.type, _record.amount);
+    if (_record.adminFee != resolvedAdmin &&
+        _record.type != ReceiptType.penjualan) {
+      _updateRecord(adminFee: resolvedAdmin);
+    }
   }
 
   Future<void> _handleDelete() async {
@@ -243,10 +257,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
           title: Text(
             'Preview Struk',
             style: TextStyle(
-              fontSize: 18,
+              fontSize: 23.4,
               fontWeight: FontWeight.w700,
               color: AppColors.ink,
-              letterSpacing: -0.3,
+              letterSpacing: -0.4,
             ),
           ),
           centerTitle: true,
@@ -297,7 +311,8 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                       final targetWidth = is80
                           ? constraints.maxWidth
                           : (constraints.maxWidth * 0.86).clamp(260.0, 326.0);
-                      final monoStyle = GoogleFonts.googleSansCode(
+                      final monoStyle = TextStyle(
+                        fontFamily: 'Google Sans Code',
                         fontSize: is80 ? 12.8 : 13.6,
                         height: 1.45,
                         color: const Color(0xFF1E1B18),
@@ -406,20 +421,6 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                   ),
                                   _DividerLine(style: monoStyle),
 
-                                  // No. Ref
-                                  _ReceiptRow(
-                                    label: 'NO. REF',
-                                    value: record.referenceNumber.isEmpty
-                                        ? 'Isi ref'
-                                        : record.referenceNumber,
-                                    rawValue: record.referenceNumber,
-                                    isPlaceholder:
-                                        record.referenceNumber.isEmpty,
-                                    style: monoStyle,
-                                    onSave: (v) =>
-                                        _updateRecord(referenceNumber: v),
-                                  ),
-
                                   if (record.type == ReceiptType.transfer) ...[
                                     _ReceiptRow(
                                       label: 'BANK',
@@ -456,6 +457,15 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                       onSave: (v) =>
                                           _updateRecord(accountNumber: v),
                                     ),
+                                    if (record.externalRef.isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'SN',
+                                        value: record.externalRef,
+                                        rawValue: record.externalRef,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(externalRef: v),
+                                      ),
                                   ] else if (record.type ==
                                       ReceiptType.tokenListrik) ...[
                                     _ReceiptRow(
@@ -617,9 +627,9 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                           _updateRecord(customerName: v),
                                     ),
                                     _ReceiptRow(
-                                      label: 'NO.TAG',
+                                      label: 'IDPEL',
                                       value: record.accountNumber.isEmpty
-                                          ? 'Isi nomor'
+                                          ? 'Isi IDPEL'
                                           : record.accountNumber,
                                       rawValue: record.accountNumber,
                                       isPlaceholder:
@@ -628,6 +638,24 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                       onSave: (v) =>
                                           _updateRecord(accountNumber: v),
                                     ),
+                                    if (record.kwhInfo.isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'BL/TH',
+                                        value: record.kwhInfo,
+                                        rawValue: record.kwhInfo,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(kwhInfo: v),
+                                      ),
+                                    if (record.externalRef.isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'SN',
+                                        value: record.externalRef,
+                                        rawValue: record.externalRef,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(externalRef: v),
+                                      ),
                                   ],
 
                                   _DividerLine(style: monoStyle),
@@ -700,6 +728,16 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
+                                  if (record.referenceNumber.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'ID: ${record.referenceNumber}',
+                                      textAlign: TextAlign.center,
+                                      style: monoStyle.copyWith(
+                                        fontSize: is80 ? 11.4 : 11.8,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -1055,7 +1093,6 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
   late double _logoSize;
   late bool _showLogo;
   late StoreNameSize _nameSize;
-  late bool _showAdmin;
 
   @override
   void initState() {
@@ -1067,7 +1104,6 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
     _logoSize = s.logoSize;
     _showLogo = s.showLogo;
     _nameSize = s.storeNameSize;
-    _showAdmin = s.showAdmin;
   }
 
   @override
@@ -1087,7 +1123,6 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
       logoSize: _logoSize,
       showLogo: _showLogo,
       storeNameSize: _nameSize,
-      showAdmin: _showAdmin,
     );
     Navigator.of(context).pop();
     await widget.controller.updateSettings(next);
@@ -1275,37 +1310,84 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
               prefixIcon: Icons.phone_outlined,
               keyboardType: TextInputType.phone,
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Tampilkan Admin di Struk',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: AppColors.inkMuted,
-                    ),
+            const SizedBox(height: 12),
+            ListenableBuilder(
+              listenable: widget.controller,
+              builder: (context, _) {
+                final s = widget.controller.settings;
+                final subtitle = !s.showAdmin
+                    ? 'Disembunyikan di struk'
+                    : s.adminFeeMode == AdminFeeMode.dynamic
+                        ? 'Admin Dinamis • ${s.adminFeeTiers.length} rentang'
+                        : 'Admin Tetap';
+                return M3Card(
+                  borderRadius: 18,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
                   ),
-                ),
-                Switch(
-                  value: _showAdmin,
-                  activeThumbColor: AppColors.onLime,
-                  activeTrackColor: AppColors.lime,
-                  onChanged: (v) {
-                    setState(() => _showAdmin = v);
-                    widget.controller.updateSettings(
-                      widget.controller.settings.copyWith(showAdmin: v),
+                  color: AppColors.surfaceContainerLow,
+                  onTap: () {
+                    Navigator.of(context).push(
+                      m3SlideRoute(
+                        AdminFeeSettingsScreen(controller: widget.controller),
+                      ),
                     );
                   },
-                ),
-              ],
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.limeContainer,
+                        ),
+                        child: Icon(
+                          Icons.payments_outlined,
+                          color: AppColors.secondary,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Biaya Admin',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: AppColors.inkSubtle,
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 16),
             M3FilledButton(
               label: 'Simpan Perubahan',
               icon: Icons.check_rounded,
-              color: AppColors.darkCard,
+              color: AppColors.isDark ? AppColors.lime : AppColors.darkCard,
+              foregroundColor:
+                  AppColors.isDark ? AppColors.onLime : Colors.white,
               onPressed: _saveAndClose,
             ),
           ],

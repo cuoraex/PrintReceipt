@@ -8,7 +8,7 @@ import '../models/receipt_record.dart';
 /// 100% offline local storage powered by SQLite (printreceipt.db).
 class LocalStorageService {
   static const _dbName = 'printreceipt.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   static const _tableReceipts = 'receipts';
   static const _tableSettings = 'settings';
@@ -39,6 +39,7 @@ class LocalStorageService {
             account_number TEXT NOT NULL DEFAULT '',
             customer_name TEXT NOT NULL DEFAULT '',
             reference_number TEXT NOT NULL DEFAULT '',
+            external_ref TEXT NOT NULL DEFAULT '',
             token_code TEXT NOT NULL DEFAULT '',
             kwh_info TEXT NOT NULL DEFAULT '',
             notes TEXT NOT NULL DEFAULT '',
@@ -85,6 +86,16 @@ class LocalStorageService {
               qty INTEGER NOT NULL DEFAULT 0
             )
           ''');
+        }
+        if (oldVersion < 3) {
+          final cols = await db.rawQuery('PRAGMA table_info($_tableReceipts)');
+          final hasExternalRef =
+              cols.any((c) => (c['name'] as String?) == 'external_ref');
+          if (!hasExternalRef) {
+            await db.execute(
+              "ALTER TABLE $_tableReceipts ADD COLUMN external_ref TEXT NOT NULL DEFAULT ''",
+            );
+          }
         }
       },
     );
@@ -243,6 +254,7 @@ class LocalStorageService {
     'account_number': record.accountNumber,
     'customer_name': record.customerName,
     'reference_number': record.referenceNumber,
+    'external_ref': record.externalRef,
     'token_code': record.tokenCode,
     'kwh_info': record.kwhInfo,
     'notes': record.notes,
@@ -271,6 +283,7 @@ class LocalStorageService {
       accountNumber: row['account_number'] as String? ?? '',
       customerName: row['customer_name'] as String? ?? '',
       referenceNumber: row['reference_number'] as String? ?? '',
+      externalRef: row['external_ref'] as String? ?? '',
       tokenCode: row['token_code'] as String? ?? '',
       kwhInfo: row['kwh_info'] as String? ?? '',
       notes: row['notes'] as String? ?? '',

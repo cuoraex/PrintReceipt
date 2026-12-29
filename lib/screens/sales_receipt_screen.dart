@@ -152,8 +152,10 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
     }
 
     final now = DateTime.now();
-    final ref =
-        'PJ-${(now.millisecondsSinceEpoch % 1000000).toString().padLeft(6, '0')}';
+    final ref = ReceiptFormatter.generateReceiptId(
+      ReceiptType.penjualan,
+      existingIds: widget.controller.receipts.map((r) => r.referenceNumber),
+    );
     final customer = _customerCtrl.text.trim();
     final items = _lines
         .map(
@@ -419,15 +421,19 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
                                   M3Card(
                                     borderRadius: 999,
                                     padding: EdgeInsets.zero,
-                                    color: const Color(0xFFFBD5D5),
+                                    color: AppColors.isDark
+                                        ? AppColors.errorContainer
+                                        : const Color(0xFFFBD5D5),
                                     onTap: () => _confirmRemoveLine(i),
-                                    child: const SizedBox(
-                                      width: 32,
-                                      height: 32,
+                                    child: SizedBox(
+                                      width: 36,
+                                      height: 36,
                                       child: Icon(
                                         Icons.delete_outline_rounded,
-                                        size: 17,
-                                        color: Color(0xFFA61414),
+                                        size: 19,
+                                        color: AppColors.isDark
+                                            ? AppColors.error
+                                            : const Color(0xFFA61414),
                                       ),
                                     ),
                                   ),

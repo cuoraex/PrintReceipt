@@ -9,6 +9,8 @@ import '../models/receipt_record.dart';
 import '../services/receipt_formatter.dart';
 import '../theme/material3_theme.dart';
 import '../widgets/m3_components.dart';
+import 'about_screen.dart';
+import 'admin_fee_settings_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.controller});
@@ -285,23 +287,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 borderRadius: 999,
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 11),
-                                color: const Color(0xFFFBD5D5),
+                                color: AppColors.isDark
+                                    ? AppColors.errorContainer
+                                    : const Color(0xFFFBD5D5),
                                 onTap: _removeLogo,
-                                child: const Row(
+                                child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(
                                       Icons.delete_outline_rounded,
-                                      color: Color(0xFFA61414),
+                                      color: AppColors.isDark
+                                          ? AppColors.error
+                                          : const Color(0xFFA61414),
                                       size: 17,
                                     ),
-                                    SizedBox(width: 5),
+                                    const SizedBox(width: 5),
                                     Text(
                                       'Hapus',
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
-                                        color: Color(0xFFA61414),
+                                        color: AppColors.isDark
+                                            ? AppColors.error
+                                            : const Color(0xFFA61414),
                                       ),
                                     ),
                                   ],
@@ -452,37 +460,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'No. HP / WhatsApp',
                 prefixIcon: Icons.phone_outlined,
                 keyboardType: TextInputType.phone,
-              ),
-              const SizedBox(height: 12),
-              ListenableBuilder(
-                listenable: widget.controller,
-                builder: (context, _) {
-                  final showAdmin = widget.controller.settings.showAdmin;
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Tampilkan Admin di Struk',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.inkMuted,
-                          ),
-                        ),
-                      ),
-                      Switch(
-                        value: showAdmin,
-                        activeThumbColor: AppColors.onLime,
-                        activeTrackColor: AppColors.lime,
-                        onChanged: (v) async {
-                          await widget.controller.updateSettings(
-                            widget.controller.settings.copyWith(showAdmin: v),
-                          );
-                        },
-                      ),
-                    ],
-                  );
-                },
               ),
             ],
           ),
@@ -925,56 +902,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Default admin fees menu hidden for now (kept ready for future menu)
-        if (false) ...[
-          M3Card(
-            borderRadius: 24,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.tune_rounded, size: 19, color: AppColors.teal),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Biaya Admin Default (Rp)',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.ink,
-                      ),
+        // Dedicated Biaya Admin menu card
+        ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final s = widget.controller.settings;
+            final subtitle = !s.showAdmin
+                ? 'Disembunyikan di struk'
+                : s.adminFeeMode == AdminFeeMode.dynamic
+                    ? 'Admin Dinamis • ${s.adminFeeTiers.length} rentang'
+                    : 'Admin Tetap';
+            return M3Card(
+              borderRadius: 22,
+              onTap: () {
+                Navigator.of(context).push(
+                  m3SlideRoute(
+                    AdminFeeSettingsScreen(controller: widget.controller),
+                  ),
+                );
+              },
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.limeContainer,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                M3TextField(
-                  controller: _feeTransferCtrl,
-                  label: 'Admin Bukti Transfer',
-                  prefixIcon: Icons.swap_horiz_rounded,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                ),
-                const SizedBox(height: 12),
-                M3TextField(
-                  controller: _feeTokenCtrl,
-                  label: 'Admin Token Listrik',
-                  prefixIcon: Icons.bolt_rounded,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                ),
-                const SizedBox(height: 12),
-                M3TextField(
-                  controller: _feeBillCtrl,
-                  label: 'Admin Cetak Tagihan',
-                  prefixIcon: Icons.receipt_long_rounded,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
+                    child: Icon(
+                      Icons.payments_outlined,
+                      color: AppColors.secondary,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Biaya Admin',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.inkSubtle,
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
 
         M3FilledButton(
           label: 'Simpan Setelan',
@@ -1049,10 +1043,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+
+        // Tentang Aplikasi button
+        M3Card(
+          borderRadius: 22,
+          onTap: () {
+            Navigator.of(context).push(
+              m3SlideRoute(const AboutScreen()),
+            );
+          },
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.limeContainer,
+                ),
+                child: Icon(
+                  Icons.info_outline_rounded,
+                  color: AppColors.secondary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tentang',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    Text(
+                      'Informasi aplikasi, pengembang & pembaruan',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.inkSubtle,
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 14),
         Center(
           child: Text(
-            'PrintReceipt v1.0.0',
+            'PrintReceipt v1.0',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,

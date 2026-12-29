@@ -45,16 +45,25 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
   static const _billProviders = ['PDAM', 'BPJS', 'IndiHome', 'Listrik Pascabayar', 'Multifinance', 'Belanja Konter'];
   static const _tokenNominals = [20000, 50000, 100000, 200000, 500000, 1000000];
 
+  bool _adminManuallyEdited = false;
+
+  void _syncAutoAdmin() {
+    if (_adminManuallyEdited) return;
+    final amount = ReceiptFormatter.parseDigits(_amountCtrl.text);
+    final resolved =
+        widget.controller.settings.resolveAdminFee(widget.type, amount);
+    final nextText = resolved > 0 ? resolved.toString() : '0';
+    if (_adminCtrl.text != nextText) {
+      _adminCtrl.text = nextText;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     final settings = widget.controller.settings;
-    final defaultFee = switch (widget.type) {
-      ReceiptType.transfer => settings.defaultTransferFee,
-      ReceiptType.penjualan => 0,
-      ReceiptType.tokenListrik => settings.defaultTokenFee,
-      ReceiptType.tagihan => settings.defaultBillFee,
-    };
+    final initialAmount = widget.initialData?.amount ?? 0;
+    final defaultFee = settings.resolveAdminFee(widget.type, initialAmount);
 
     _providerCtrl = TextEditingController(
       text: widget.type == ReceiptType.tokenListrik ? 'PLN Prabayar' : '',
@@ -67,6 +76,19 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
     _tokenCtrl = TextEditingController();
     _kwhCtrl = TextEditingController();
     _notesCtrl = TextEditingController();
+
+    _amountCtrl.addListener(_syncAutoAdmin);
+    _adminCtrl.addListener(() {
+      if (_adminCtrl.selection.isValid && _adminCtrl.selection.baseOffset >= 0) {
+        final expected = widget.controller.settings.resolveAdminFee(
+          widget.type,
+          ReceiptFormatter.parseDigits(_amountCtrl.text),
+        );
+        if (_adminCtrl.text != expected.toString()) {
+          _adminManuallyEdited = true;
+        }
+      }
+    });
 
     if (widget.type == ReceiptType.tagihan) {
       _billItems.add(_EditableBillItem());
@@ -89,6 +111,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
     }
     if (data.amount > 0) {
       _amountCtrl.text = data.amount.toString();
+      _syncAutoAdmin();
     }
     if (data.referenceNumber.isNotEmpty) {
       _refCtrl.text = data.referenceNumber;
@@ -142,17 +165,10 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
     super.dispose();
   }
 
-  String _generateRef() {
-    final prefix = switch (widget.type) {
-      ReceiptType.transfer => 'TRF',
-      ReceiptType.penjualan => 'PJ',
-      ReceiptType.tokenListrik => 'PLN',
-      ReceiptType.tagihan => 'TAG',
-    };
-    final now = DateTime.now();
-    final tail = (now.millisecondsSinceEpoch % 1000000).toString().padLeft(6, '0');
-    return '$prefix-$tail';
-  }
+  String _generateRef() => ReceiptFormatter.generateReceiptId(
+        widget.type,
+        existingIds: widget.controller.receipts.map((r) => r.referenceNumber),
+      );
 
   int get _computedAmount {
     if (widget.type == ReceiptType.tagihan) {

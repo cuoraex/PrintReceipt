@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/receipt_record.dart';
@@ -8,11 +9,45 @@ import '../services/local_storage_service.dart';
 
 /// Central offline state controller for PrintReceipt.
 class AppController extends ChangeNotifier {
+  static const _bluetoothChannel = MethodChannel('com.printreceipt/bluetooth');
+
   AppController({
     LocalStorageService? storage,
     BluetoothPrinterService? bluetooth,
   })  : _storage = storage ?? LocalStorageService(),
-        _bluetooth = bluetooth ?? const BluetoothPrinterService();
+        _bluetooth = bluetooth ?? const BluetoothPrinterService() {
+    _bluetoothChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onBluetoothStateChanged') {
+        final enabled = call.arguments == true;
+        await _onBluetoothStateChanged(enabled);
+      }
+    });
+  }
+
+  Future<void> _onBluetoothStateChanged(bool enabled) async {
+    if (!enabled) {
+      // Immediately clear stale connected status and close dead socket.
+      _isPrinterConnected = false;
+      notifyListeners();
+      unawaited(_bluetooth.disconnect());
+      return;
+    }
+
+    // Bluetooth turned back ON — try up to 3 times to re-establish a fresh
+    // socket with the saved printer as Android's BT stack finishes waking up.
+    if (!_autoReconnectEnabled || _connectedPrinter == null || _isReconnecting) {
+      return;
+    }
+    for (final delayMs in const [1200, 1800, 2500]) {
+      await Future<void>.delayed(Duration(milliseconds: delayMs));
+      if (!_autoReconnectEnabled || _connectedPrinter == null) return;
+      if (_isPrinterConnected) return;
+      final ok = await reconnectSavedPrinter(forceFreshConnect: true);
+      if (ok) return;
+      final stillOn = await _bluetooth.isBluetoothEnabled();
+      if (!stillOn) return;
+    }
+  }
 
   final LocalStorageService _storage;
   final BluetoothPrinterService _bluetooth;
@@ -104,24 +139,61 @@ class AppController extends ChangeNotifier {
   /// Called when app returns to foreground (e.g. after turning Bluetooth back on).
   Future<void> onAppResumed() async {
     if (_suppressResumeReconnect) return;
-    if (!_autoReconnectEnabled || _isReconnecting) return;
-    if (_connectedPrinter == null) return;
-    if (_isPrinterConnected) return;
-    await reconnectSavedPrinter();
+    if (_isReconnecting || _connectedPrinter == null) return;
+
+    final btEnabled = await _bluetooth.isBluetoothEnabled();
+    if (!btEnabled) {
+      if (_isPrinterConnected) {
+        _isPrinterConnected = false;
+        notifyListeners();
+        unawaited(_bluetooth.disconnect());
+      }
+      return;
+    }
+
+    final actuallyConnected = await _bluetooth.isConnected();
+    if (actuallyConnected) {
+      if (!_isPrinterConnected) {
+        _isPrinterConnected = true;
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (_isPrinterConnected) {
+      _isPrinterConnected = false;
+      notifyListeners();
+    }
+
+    if (_autoReconnectEnabled) {
+      await reconnectSavedPrinter(forceFreshConnect: true);
+    }
   }
 
-  Future<bool> reconnectSavedPrinter() async {
+  Future<bool> reconnectSavedPrinter({bool forceFreshConnect = false}) async {
     if (_isReconnecting) return false;
     final saved = _connectedPrinter;
     if (saved == null || saved.address.isEmpty) return false;
 
     _isReconnecting = true;
     try {
-      final alreadyConnected = await _bluetooth.isConnected();
-      if (alreadyConnected) {
-        _isPrinterConnected = true;
+      final btEnabled = await _bluetooth.isBluetoothEnabled();
+      if (!btEnabled) {
+        _isPrinterConnected = false;
         notifyListeners();
-        return true;
+        return false;
+      }
+
+      if (forceFreshConnect) {
+        await _bluetooth.disconnect();
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      } else {
+        final alreadyConnected = await _bluetooth.isConnected();
+        if (alreadyConnected) {
+          _isPrinterConnected = true;
+          notifyListeners();
+          return true;
+        }
       }
 
       final ok = await _bluetooth.connect(saved.address);

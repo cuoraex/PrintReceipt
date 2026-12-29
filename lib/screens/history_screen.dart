@@ -57,6 +57,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               return r.title.toLowerCase().contains(query) ||
                   r.subtitle.toLowerCase().contains(query) ||
                   r.referenceNumber.toLowerCase().contains(query) ||
+                  r.externalRef.toLowerCase().contains(query) ||
                   r.provider.toLowerCase().contains(query);
             }).toList();
 
@@ -218,9 +219,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          '${record.type.shortLabel} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}',
+                                          record.referenceNumber.isNotEmpty
+                                              ? '${record.type.shortLabel} • ${record.referenceNumber} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}'
+                                              : '${record.type.shortLabel} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            fontSize: 11.8,
+                                            fontSize: 11.5,
                                             color: AppColors.inkSubtle,
                                           ),
                                         ),

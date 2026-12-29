@@ -278,15 +278,19 @@ class _ProductsScreenState extends State<ProductsScreen> {
                           M3Card(
                             borderRadius: 999,
                             padding: EdgeInsets.zero,
-                            color: const Color(0xFFFBD5D5),
+                            color: AppColors.isDark
+                                ? AppColors.errorContainer
+                                : const Color(0xFFFBD5D5),
                             onTap: () => _confirmDelete(product),
-                            child: const SizedBox(
+                            child: SizedBox(
                               width: 36,
                               height: 36,
                               child: Icon(
                                 Icons.delete_outline_rounded,
                                 size: 19,
-                                color: Color(0xFFA61414),
+                                color: AppColors.isDark
+                                    ? AppColors.error
+                                    : const Color(0xFFA61414),
                               ),
                             ),
                           ),

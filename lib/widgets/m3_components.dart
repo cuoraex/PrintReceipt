@@ -98,10 +98,12 @@ class M3SegmentedSwitch<T> extends StatelessWidget {
                                   active ? FontWeight.w600 : FontWeight.w400,
                               color: active ? selectedInk : AppColors.inkSubtle,
                             ),
-                        child: Text(
-                          labelBuilder(value),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            labelBuilder(value),
+                            maxLines: 1,
+                          ),
                         ),
                       ),
                     ),
@@ -364,13 +366,15 @@ class M3FloatingNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isCompact = screenW < 380;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        20,
+        isCompact ? 12 : 20,
         0,
-        20,
-        bottomPadding > 0 ? bottomPadding + 10 : 18,
+        isCompact ? 12 : 20,
+        bottomPadding > 0 ? bottomPadding + (isCompact ? 8 : 10) : (isCompact ? 12 : 18),
       ),
       child: Container(
         decoration: BoxDecoration(
@@ -378,7 +382,7 @@ class M3FloatingNavBar extends StatelessWidget {
           boxShadow: [
             BoxShadow(
               color: const Color(0xFF141517).withValues(alpha: 0.08),
-              blurRadius: 24,
+              blurRadius: isCompact ? 16 : 24,
               offset: const Offset(0, 8),
               spreadRadius: -8,
             ),
@@ -387,9 +391,12 @@ class M3FloatingNavBar extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            filter: ImageFilter.blur(
+              sigmaX: isCompact ? 10 : 14,
+              sigmaY: isCompact ? 10 : 14,
+            ),
             child: Container(
-              height: 64,
+              height: isCompact ? 58 : 64,
               padding: const EdgeInsets.all(4.5),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(999),
@@ -405,7 +412,7 @@ class M3FloatingNavBar extends StatelessWidget {
                 builder: (context, constraints) {
                   final totalW = constraints.maxWidth;
                   final count = _items.length;
-                  const extra = 38.0;
+                  final extra = isCompact ? 26.0 : 38.0;
                   final baseW = (totalW - extra) / count;
                   final activeBg =
                       AppColors.isDark ? AppColors.lime : AppColors.darkCard;

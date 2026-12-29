@@ -1,4 +1,4 @@
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/receipt_record.dart';
@@ -10,11 +10,11 @@ class AppColors {
   static bool _isDark = false;
   static bool get isDark => _isDark;
 
-  static Color _accent = const Color(0xFFC8F135);
-  static Color _accentContainer = const Color(0xFFEBF7BC);
-  static Color _accentDark = const Color(0xFF3A5E0A);
-  static Color _onAccentContainer = const Color(0xFF263E06);
-  static Color _accentOutline = const Color(0xFF9AC21E);
+  static Color _accent = const Color(0xFFA8E6CF);
+  static Color _accentContainer = const Color(0xFFE2F7EE);
+  static Color _accentDark = const Color(0xFF1B5E44);
+  static Color _onAccentContainer = const Color(0xFF124230);
+  static Color _accentOutline = const Color(0xFF72BEA1);
 
   static void applyPalette(AppThemePalette palette, {bool isDark = false}) {
     _isDark = isDark;
@@ -146,7 +146,7 @@ class AppColors {
 }
 
 ThemeData buildMaterial3Theme([
-  AppThemePalette palette = AppThemePalette.electricLime,
+  AppThemePalette palette = AppThemePalette.sageMint,
   bool isDark = false,
 ]) {
   final colorScheme = ColorScheme.fromSeed(
@@ -168,7 +168,8 @@ ThemeData buildMaterial3Theme([
     scaffoldBackgroundColor: AppColors.surface,
   );
 
-  final googleSansTheme = GoogleFonts.googleSansTextTheme(base.textTheme).apply(
+  final googleSansTheme = base.textTheme.apply(
+    fontFamily: 'Google Sans',
     bodyColor: AppColors.ink,
     displayColor: AppColors.ink,
   );
@@ -176,6 +177,19 @@ ThemeData buildMaterial3Theme([
   return base.copyWith(
     textTheme: googleSansTheme,
     primaryTextTheme: googleSansTheme,
+    appBarTheme: AppBarTheme(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness:
+            isDark ? Brightness.light : Brightness.dark,
+      ),
+    ),
     sliderTheme: SliderThemeData(
       year2023: false,
       activeTrackColor: AppColors.lime,
@@ -190,7 +204,8 @@ ThemeData buildMaterial3Theme([
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: AppColors.darkCard,
-      contentTextStyle: GoogleFonts.googleSans(
+      contentTextStyle: const TextStyle(
+        fontFamily: 'Google Sans',
         color: Colors.white,
         fontSize: 13.5,
         fontWeight: FontWeight.w400,

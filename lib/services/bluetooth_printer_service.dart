@@ -107,9 +107,20 @@ class BluetoothPrinterService {
     }
   }
 
+  Future<bool> isBluetoothEnabled() async {
+    if (!_isMobileSupported) return false;
+    try {
+      return await PrintBluetoothThermal.bluetoothEnabled;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> isConnected() async {
     if (!_isMobileSupported) return false;
     try {
+      final enabled = await PrintBluetoothThermal.bluetoothEnabled;
+      if (!enabled) return false;
       return await PrintBluetoothThermal.connectionStatus;
     } catch (_) {
       return false;
@@ -245,10 +256,6 @@ class BluetoothPrinterService {
       writeLine(line);
 
       // 4. Aligned colon detail rows
-      if (record.referenceNumber.isNotEmpty) {
-        writeColonRow('NO. REF', record.referenceNumber);
-      }
-
       if (record.type == ReceiptType.transfer) {
         if (record.provider.isNotEmpty) writeColonRow('BANK', record.provider);
         if (record.customerName.isNotEmpty) {
@@ -256,6 +263,9 @@ class BluetoothPrinterService {
         }
         if (record.accountNumber.isNotEmpty) {
           writeColonRow('TUJUAN', record.accountNumber);
+        }
+        if (record.externalRef.isNotEmpty) {
+          writeColonRow('SN', record.externalRef);
         }
       } else if (record.type == ReceiptType.tokenListrik) {
         if (record.accountNumber.isNotEmpty) {
@@ -320,7 +330,13 @@ class BluetoothPrinterService {
           writeColonRow('NAMA', record.customerName);
         }
         if (record.accountNumber.isNotEmpty) {
-          writeColonRow('NO.TAG', record.accountNumber);
+          writeColonRow('IDPEL', record.accountNumber);
+        }
+        if (record.kwhInfo.isNotEmpty) {
+          writeColonRow('BL/TH', record.kwhInfo);
+        }
+        if (record.externalRef.isNotEmpty) {
+          writeColonRow('SN', record.externalRef);
         }
       }
 
@@ -345,6 +361,9 @@ class BluetoothPrinterService {
       setBold(true);
       writeLine('** TRANSAKSI BERHASIL **');
       setBold(false);
+      if (record.referenceNumber.isNotEmpty) {
+        writeLine('ID: ${record.referenceNumber}');
+      }
 
       // Feed + partial cut
       bytes

@@ -49,71 +49,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _confirmExit() async {
-    final shouldExit = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: AppColors.outlineVariant),
-        ),
-        icon: Icon(
-          Icons.exit_to_app_rounded,
-          color: AppColors.ink,
-          size: 30,
-        ),
-        title: Text(
-          'Keluar dari Aplikasi?',
-          style: TextStyle(color: AppColors.ink),
-        ),
-        content: Text(
-          'Apakah Anda yakin ingin menutup PrintReceipt?',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.inkMuted),
-        ),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.surfaceContainer,
-                    foregroundColor: AppColors.ink,
-                    elevation: 0,
-                    minimumSize: const Size.fromHeight(46),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  child: const Text('Tidak'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.darkCard,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    minimumSize: const Size.fromHeight(46),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  child: const Text('Ya'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (shouldExit == true) {
-      SystemNavigator.pop();
+  Future<void> _minimizeApp() async {
+    try {
+      await const MethodChannel('com.printreceipt/theme')
+          .invokeMethod<bool>('minimizeApp');
+    } catch (_) {
+      await SystemNavigator.pop();
     }
   }
 
@@ -145,7 +86,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           _selectTab(0);
           return;
         }
-        _confirmExit();
+        _minimizeApp();
       },
       child: Material3Background(
         child: Scaffold(
