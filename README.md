@@ -1,6 +1,6 @@
 # PrintReceipt
 
-[![Versi Aplikasi](https://img.shields.io/github/v/release/cuoraex/PrintReceipt?style=flat-square&logo=github&label=APP&color=2ea043)](https://github.com/cuoraex/PrintReceipt/releases/latest)
+[![Versi Aplikasi](https://img.shields.io/github/v/release/cuoraex/PrintReceipt?display_name=tag&style=flat-square&logo=github&label=APP&color=2ea043)](https://github.com/cuoraex/PrintReceipt/releases/latest)
 [![Jumlah Unduhan](https://img.shields.io/github/downloads/cuoraex/PrintReceipt/total?style=flat-square&label=DOWNLOADS&color=9c9c1c)](https://github.com/cuoraex/PrintReceipt/releases)
 
 ## Tautan
