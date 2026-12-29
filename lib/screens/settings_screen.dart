@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -29,6 +30,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _feeTransferCtrl;
   late final TextEditingController _feeTokenCtrl;
   late final TextEditingController _feeBillCtrl;
+  Timer? _autoSaveDebounce;
+  bool _isSyncingFromBackup = false;
 
   @override
   void initState() {
@@ -41,10 +44,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _feeTransferCtrl = TextEditingController(text: s.defaultTransferFee.toString());
     _feeTokenCtrl = TextEditingController(text: s.defaultTokenFee.toString());
     _feeBillCtrl = TextEditingController(text: s.defaultBillFee.toString());
+
+    for (final ctrl in [
+      _nameCtrl,
+      _addressCtrl,
+      _phoneCtrl,
+      _footerCtrl,
+      _feeTransferCtrl,
+      _feeTokenCtrl,
+      _feeBillCtrl,
+    ]) {
+      ctrl.addListener(_scheduleAutoSave);
+    }
   }
 
   @override
   void dispose() {
+    final hadPending = _autoSaveDebounce?.isActive ?? false;
+    _autoSaveDebounce?.cancel();
+    if (hadPending) {
+      unawaited(_persistTextSettings());
+    }
     _nameCtrl.dispose();
     _addressCtrl.dispose();
     _phoneCtrl.dispose();
@@ -53,6 +73,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _feeTokenCtrl.dispose();
     _feeBillCtrl.dispose();
     super.dispose();
+  }
+
+  void _scheduleAutoSave() {
+    if (_isSyncingFromBackup) return;
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_persistTextSettings());
+    });
+  }
+
+  Future<void> _persistTextSettings() async {
+    final s = widget.controller.settings;
+    final nextName = _nameCtrl.text.trim();
+    final nextAddress = _addressCtrl.text.trim();
+    final nextPhone = _phoneCtrl.text.trim();
+    final nextTransferFee = ReceiptFormatter.parseDigits(_feeTransferCtrl.text);
+    final nextTokenFee = ReceiptFormatter.parseDigits(_feeTokenCtrl.text);
+    final nextBillFee = ReceiptFormatter.parseDigits(_feeBillCtrl.text);
+
+    if (nextName == s.storeName &&
+        nextAddress == s.storeAddress &&
+        nextPhone == s.storePhone &&
+        nextTransferFee == s.defaultTransferFee &&
+        nextTokenFee == s.defaultTokenFee &&
+        nextBillFee == s.defaultBillFee) {
+      return;
+    }
+
+    await widget.controller.updateSettings(
+      s.copyWith(
+        storeName: nextName,
+        storeAddress: nextAddress,
+        storePhone: nextPhone,
+        footerNote: '',
+        defaultTransferFee: nextTransferFee,
+        defaultTokenFee: nextTokenFee,
+        defaultBillFee: nextBillFee,
+      ),
+    );
   }
 
   Future<void> _pickLogo() async {
@@ -85,21 +144,185 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _saveSettings() async {
-    final next = widget.controller.settings.copyWith(
-      storeName: _nameCtrl.text.trim(),
-      storeAddress: _addressCtrl.text.trim(),
-      storePhone: _phoneCtrl.text.trim(),
-      footerNote: '',
-      defaultTransferFee: ReceiptFormatter.parseDigits(_feeTransferCtrl.text),
-      defaultTokenFee: ReceiptFormatter.parseDigits(_feeTokenCtrl.text),
-      defaultBillFee: ReceiptFormatter.parseDigits(_feeBillCtrl.text),
+  static const _filesChannel = MethodChannel('com.printreceipt/files');
+
+  Future<void> _exportBackup() async {
+    widget.controller.setSuppressResumeReconnect(true);
+    try {
+      final jsonStr = await widget.controller.exportBackupJson();
+      final now = DateTime.now();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+      final saved = await _filesChannel.invokeMethod<bool>(
+        'saveJsonFile',
+        {
+          'fileName': 'PrintReceipt_Backup_$stamp.json',
+          'content': jsonStr,
+        },
+      );
+      if (!mounted) return;
+      if (saved == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cadangan data berhasil disimpan (offline).'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mencadangkan data: $e')),
+      );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        widget.controller.setSuppressResumeReconnect(false);
+      });
+    }
+  }
+
+  Future<void> _importBackup() async {
+    widget.controller.setSuppressResumeReconnect(true);
+    try {
+      final rawJson = await _filesChannel.invokeMethod<String>('pickJsonFile');
+      if (rawJson == null || !mounted) return;
+      final cleaned = rawJson.replaceFirst('\uFEFF', '').trim();
+      if (cleaned.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('File cadangan kosong atau tidak dapat dibaca.'),
+          ),
+        );
+        return;
+      }
+
+      // Show a preview count of what's inside the backup before confirming.
+      String previewText =
+          'Data struk, daftar produk, dan setelan dari file cadangan akan digabungkan/diperbarui ke HP ini.';
+      try {
+        final decoded = await widget.controller.previewBackupCounts(cleaned);
+        previewText =
+            'Ditemukan ${decoded.$1} struk dan ${decoded.$2} produk di file cadangan.\n\nData akan digabungkan/diperbarui ke HP ini.';
+      } catch (_) {}
+
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Pulihkan Cadangan?'),
+          content: Text(previewText),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Pulihkan'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+
+      final res = await widget.controller.importBackupJson(cleaned);
+      final s = widget.controller.settings;
+      _isSyncingFromBackup = true;
+      _nameCtrl.text = s.storeName;
+      _addressCtrl.text = s.storeAddress;
+      _phoneCtrl.text = s.storePhone;
+      _footerCtrl.text = s.footerNote;
+      _feeTransferCtrl.text = s.defaultTransferFee.toString();
+      _feeTokenCtrl.text = s.defaultTokenFee.toString();
+      _feeBillCtrl.text = s.defaultBillFee.toString();
+      _isSyncingFromBackup = false;
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Berhasil dipulihkan: ${res.receiptsCount} struk & ${res.productsCount} produk.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memulihkan cadangan: $e')),
+      );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        widget.controller.setSuppressResumeReconnect(false);
+      });
+    }
+  }
+
+  Future<void> _toggleAutoBackup(bool enabled) async {
+    final s = widget.controller.settings;
+    if (!enabled) {
+      await widget.controller.updateSettings(
+        s.copyWith(autoBackupEnabled: false),
+        triggerAutoBackup: false,
+      );
+      return;
+    }
+    if (s.autoBackupTreeUri.isEmpty) {
+      await _pickAutoBackupFolder();
+      return;
+    }
+    await widget.controller.updateSettings(
+      s.copyWith(autoBackupEnabled: true, lastAutoBackupError: ''),
+      triggerAutoBackup: false,
     );
-    await widget.controller.updateSettings(next);
+    await widget.controller.runAutoBackupNow();
+  }
+
+  Future<void> _pickAutoBackupFolder() async {
+    try {
+      final ok = await widget.controller.pickAutoBackupFolder();
+      if (!mounted) return;
+      if (ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Auto Backup aktif di ${widget.controller.settings.autoBackupFolderLabel}',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memilih folder cadangan: $e')),
+      );
+    }
+  }
+
+  Future<void> _runAutoBackupNow() async {
+    final ok = await widget.controller.runAutoBackupNow();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Setelan berhasil disimpan.')),
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Cadangan otomatis berhasil diperbarui.'
+              : (widget.controller.settings.lastAutoBackupError.isNotEmpty
+                  ? widget.controller.settings.lastAutoBackupError
+                  : 'Gagal memperbarui cadangan otomatis.'),
+        ),
+      ),
     );
+  }
+
+  String _formatLastBackup(String iso) {
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return 'Belum pernah';
+    final now = DateTime.now();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final isToday =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    if (isToday) return 'Hari ini, $hh:$mm';
+    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} $hh:$mm';
   }
 
   Future<void> _confirmClearHistory() async {
@@ -113,11 +336,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           side: BorderSide(color: AppColors.outlineVariant),
         ),
         title: Text(
-          'Hapus Semua Riwayat?',
+          'Hapus Seluruh Data?',
           style: TextStyle(color: AppColors.ink),
         ),
         content: Text(
-          'Semua struk yang tersimpan secara lokal di HP ini akan dihapus permanen.',
+          'Semua riwayat struk, daftar produk, dan setelan toko di HP ini akan dihapus permanen (file cadangan tidak ikut terhapus).',
           style: TextStyle(color: AppColors.inkMuted),
         ),
         actions: [
@@ -160,10 +383,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (ok == true) {
-      await widget.controller.clearAllReceipts();
+      await widget.controller.clearAllData();
+      _isSyncingFromBackup = true;
+      _nameCtrl.text = '';
+      _addressCtrl.text = '';
+      _phoneCtrl.text = '';
+      _footerCtrl.text = '';
+      _feeTransferCtrl.text = '0';
+      _feeTokenCtrl.text = '0';
+      _feeBillCtrl.text = '0';
+      _isSyncingFromBackup = false;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Semua riwayat berhasil dihapus.')),
+        const SnackBar(content: Text('Seluruh data berhasil dihapus.')),
       );
     }
   }
@@ -970,14 +1202,348 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
-        M3FilledButton(
-          label: 'Simpan Setelan',
-          icon: Icons.check_rounded,
-          color: AppColors.isDark ? AppColors.lime : null,
-          foregroundColor: AppColors.isDark ? AppColors.onLime : null,
-          onPressed: _saveSettings,
+        // Offline Backup & Restore + Auto Backup card
+        ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final s = widget.controller.settings;
+            final isRunning = widget.controller.isRunningAutoBackup;
+
+            return M3Card(
+              borderRadius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.limeContainer,
+                        ),
+                        child: Icon(
+                          Icons.backup_rounded,
+                          color: AppColors.secondary,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Cadangkan & Pulihkan Data',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            Text(
+                              'Simpan atau pindahkan riwayat, produk & setelan (offline)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: M3FilledButton(
+                          label: 'Cadangkan',
+                          icon: Icons.file_download_outlined,
+                          color: AppColors.lime,
+                          foregroundColor: AppColors.onLime,
+                          onPressed: _exportBackup,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: M3FilledButton(
+                          label: 'Pulihkan',
+                          icon: Icons.file_upload_outlined,
+                          color: AppColors.limeContainer,
+                          foregroundColor: AppColors.onSecondaryContainer,
+                          onPressed: _importBackup,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Divider(
+                    height: 1,
+                    color: AppColors.outlineVariant,
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Auto Backup toggle row
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Auto Backup Otomatis',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            Text(
+                              'Cadangkan otomatis ke folder pilihan di HP / SD Card',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: s.autoBackupEnabled,
+                        onChanged: _toggleAutoBackup,
+                      ),
+                    ],
+                  ),
+
+                  if (s.autoBackupEnabled) ...[
+                    const SizedBox(height: 10),
+
+                    // Folder target box
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        color: AppColors.surfaceContainerLow,
+                        border: Border.all(color: AppColors.outlineVariant),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.folder_outlined,
+                            size: 18,
+                            color: AppColors.secondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Folder Tujuan',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.inkSubtle,
+                                  ),
+                                ),
+                                Text(
+                                  s.autoBackupFolderLabel.isNotEmpty
+                                      ? s.autoBackupFolderLabel
+                                      : 'Belum dipilih',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.ink,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _pickAutoBackupFolder,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              'Ubah',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.secondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Frequency selector
+                    Text(
+                      'Jadwal Auto Backup',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: AutoBackupFrequency.values.map((freq) {
+                        final selected = s.autoBackupFrequency == freq;
+                        return Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              right: freq == AutoBackupFrequency.onChange
+                                  ? 8
+                                  : 0,
+                            ),
+                            child: GestureDetector(
+                              onTap: () => widget.controller.updateSettings(
+                                s.copyWith(autoBackupFrequency: freq),
+                                triggerAutoBackup: false,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  color: selected
+                                      ? AppColors.limeContainer
+                                      : AppColors.surfaceContainerLow,
+                                  border: Border.all(
+                                    color: selected
+                                        ? AppColors.secondary
+                                        : AppColors.outlineVariant,
+                                  ),
+                                ),
+                                child: Text(
+                                  freq.label,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: selected
+                                        ? AppColors.onSecondaryContainer
+                                        : AppColors.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Error banner if folder was deleted / unmounted
+                    if (s.lastAutoBackupError.isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          color: AppColors.isDark
+                              ? AppColors.errorContainer
+                              : const Color(0xFFFDECEC),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 18,
+                              color: AppColors.isDark
+                                  ? AppColors.error
+                                  : const Color(0xFFC62828),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                s.lastAutoBackupError,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.isDark
+                                      ? AppColors.error
+                                      : const Color(0xFFB71C1C),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+
+                    // Last backup status + Run Now button
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Terakhir: ${_formatLastBackup(s.lastAutoBackupAt)}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.inkSubtle,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: isRunning ? null : _runAutoBackupNow,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          icon: isRunning
+                              ? SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.secondary,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.sync_rounded,
+                                  size: 16,
+                                  color: AppColors.secondary,
+                                ),
+                          label: Text(
+                            isRunning ? 'Menyimpan...' : 'Cadangkan Sekarang',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.secondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
         // High-contrast red clear history action card
         M3Card(
@@ -1013,7 +1579,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Hapus Semua Riwayat',
+                      'Hapus Seluruh Data',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -1023,7 +1589,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     Text(
-                      'Bersihkan data struk tersimpan di perangkat',
+                      'Hapus riwayat, produk, dan reset setelan di perangkat',
                       style: TextStyle(
                         fontSize: 12,
                         color: AppColors.isDark

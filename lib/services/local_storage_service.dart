@@ -5,10 +5,23 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/receipt_record.dart';
 
+/// Summary returned after restoring an offline JSON backup.
+class BackupImportResult {
+  const BackupImportResult({
+    required this.receiptsCount,
+    required this.productsCount,
+    required this.settingsRestored,
+  });
+
+  final int receiptsCount;
+  final int productsCount;
+  final bool settingsRestored;
+}
+
 /// 100% offline local storage powered by SQLite (printreceipt.db).
 class LocalStorageService {
   static const _dbName = 'printreceipt.db';
-  static const _dbVersion = 3;
+  static const _dbVersion = 4;
 
   static const _tableReceipts = 'receipts';
   static const _tableSettings = 'settings';
@@ -48,7 +61,13 @@ class LocalStorageService {
         ''');
 
         await db.execute(
-          'CREATE INDEX idx_receipts_created_at ON $_tableReceipts(created_at DESC)',
+          'CREATE INDEX IF NOT EXISTS idx_receipts_created_at ON $_tableReceipts(created_at DESC)',
+        );
+        await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_receipts_external_ref ON $_tableReceipts(external_ref)',
+        );
+        await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_receipts_type ON $_tableReceipts(type)',
         );
 
         await db.execute('''
@@ -97,6 +116,17 @@ class LocalStorageService {
             );
           }
         }
+        if (oldVersion < 4) {
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_receipts_created_at ON $_tableReceipts(created_at DESC)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_receipts_external_ref ON $_tableReceipts(external_ref)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_receipts_type ON $_tableReceipts(type)',
+          );
+        }
       },
     );
 
@@ -134,6 +164,16 @@ class LocalStorageService {
   Future<void> clearReceipts() async {
     final db = await _getDatabase();
     await db.delete(_tableReceipts);
+  }
+
+  /// Wipes all receipts, products, and saved settings from local SQLite.
+  Future<void> clearAllData() async {
+    final db = await _getDatabase();
+    await db.transaction((txn) async {
+      await txn.delete(_tableReceipts);
+      await txn.delete(_tableProducts);
+      await txn.delete(_tableSettings);
+    });
   }
 
   Future<List<ProductItem>> loadProducts() async {
@@ -240,6 +280,130 @@ class LocalStorageService {
   Future<void> close() async {
     await _db?.close();
     _db = null;
+  }
+
+  /// Exports all receipts, products, and settings into a single offline JSON string.
+  Future<String> exportBackupJson() async {
+    final receipts = await loadReceipts();
+    final products = await loadProducts();
+    final settings = await loadSettings();
+
+    final payload = <String, dynamic>{
+      'app': 'PrintReceipt',
+      'backupVersion': 1,
+      'exportedAt': DateTime.now().toIso8601String(),
+      'settings': settings.toJson(),
+      'products': products
+          .map(
+            (p) => {
+              'id': p.id,
+              'name': p.name,
+              'price': p.price,
+              'qty': p.qty,
+            },
+          )
+          .toList(),
+      'receipts': receipts.map(_receiptToRow).toList(),
+    };
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  /// Reads receipt and product counts from a backup JSON string for preview.
+  Future<(int, int)> parseBackupCounts(String rawJson) async {
+    final cleanedJson = rawJson.replaceFirst('\uFEFF', '').trim();
+    final decoded = jsonDecode(cleanedJson);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['app'] != 'PrintReceipt') {
+      throw const FormatException('File bukan cadangan PrintReceipt yang valid.');
+    }
+    final receipts = decoded['receipts'];
+    final products = decoded['products'];
+    return (
+      receipts is List ? receipts.length : 0,
+      products is List ? products.length : 0,
+    );
+  }
+
+  /// Imports receipts, products, and settings from an offline JSON backup file.
+  Future<BackupImportResult> importBackupJson(String rawJson) async {
+    final cleanedJson = rawJson.replaceFirst('\uFEFF', '').trim();
+    final decoded = jsonDecode(cleanedJson);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['app'] != 'PrintReceipt') {
+      throw const FormatException('File bukan cadangan PrintReceipt yang valid.');
+    }
+
+    final db = await _getDatabase();
+    int receiptsCount = 0;
+    int productsCount = 0;
+    bool settingsRestored = false;
+
+    final currentSettings = await loadSettings();
+
+    await db.transaction((txn) async {
+      final rawSettings = decoded['settings'];
+      if (rawSettings is Map<String, dynamic>) {
+        // Preserve this device's local SAF folder URI when restoring a backup
+        // (especially when migrating from another phone).
+        final parsed = CounterSettings.fromJson(rawSettings).copyWith(
+          autoBackupEnabled: currentSettings.autoBackupEnabled,
+          autoBackupTreeUri: currentSettings.autoBackupTreeUri,
+          autoBackupFolderLabel: currentSettings.autoBackupFolderLabel,
+          lastAutoBackupAt: currentSettings.lastAutoBackupAt,
+          lastAutoBackupError: currentSettings.lastAutoBackupError,
+        );
+        await txn.insert(
+          _tableSettings,
+          {
+            'key': 'counter_settings',
+            'value': jsonEncode(parsed.toJson()),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        settingsRestored = true;
+      }
+
+      final rawProducts = decoded['products'];
+      if (rawProducts is List) {
+        for (final item in rawProducts.whereType<Map<String, dynamic>>()) {
+          final id = item['id'] as String? ?? '';
+          final name = item['name'] as String? ?? '';
+          if (id.isEmpty || name.isEmpty) continue;
+          await txn.insert(
+            _tableProducts,
+            {
+              'id': id,
+              'name': name,
+              'price': (item['price'] as num?)?.toInt() ?? 0,
+              'qty': (item['qty'] as num?)?.toInt() ?? 0,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          productsCount++;
+        }
+      }
+
+      final rawReceipts = decoded['receipts'];
+      if (rawReceipts is List) {
+        for (final item in rawReceipts.whereType<Map<String, dynamic>>()) {
+          final id = item['id'] as String? ?? '';
+          if (id.isEmpty) continue;
+          final record = _rowToReceipt(item);
+          await txn.insert(
+            _tableReceipts,
+            _receiptToRow(record),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          receiptsCount++;
+        }
+      }
+    });
+
+    return BackupImportResult(
+      receiptsCount: receiptsCount,
+      productsCount: productsCount,
+      settingsRestored: settingsRestored,
+    );
   }
 
   Map<String, Object?> _receiptToRow(ReceiptRecord record) => {

@@ -40,11 +40,15 @@ Buat kamu yang butuh cetak struk transaksi langsung dari HP dengan cepat, tanpa 
   - **Bukti Transfer** (bank, virtual account, QRIS, dan e-wallet)
   - **Struk Penjualan** (bisa masukkan banyak barang sekaligus)
   - **Token Listrik PLN** (lengkap dengan nomor token 20 digit & kWh)
-  - **Tagihan** (PLN, PDAM, BPJS, internet, dll., lengkap dengan ID Pelanggan & bulan tagihan)
+  - **Tagihan** (PLN, PDAM, BPJS, Telkom, internet, dll., lengkap dengan ID Pelanggan & periode tagihan)
 - **Isi Otomatis dari Screenshot**  
-  Cukup pilih screenshot bukti transfer atau tagihan dari galeri, datanya langsung terbaca otomatis tanpa perlu ketik ulang (mendukung ShopeePay, DANA, GoPay, myBCA, Blu, BRImo, BNI Mobile, BJB Mobile, Flip, dan lainnya).
+  Cukup pilih screenshot bukti transfer atau tagihan dari galeri, datanya langsung terbaca otomatis tanpa perlu ketik ulang (mendukung ShopeePay, DANA, GoPay, myBCA, BCA mobile, Blu, Livin' by Mandiri, BRImo, BNI Mobile, BJB Mobile, Flip, Mitra Bukalapak, dan lainnya).
+- **Bagikan Struk sebagai Gambar**  
+  Bisa langsung kirim struk digital yang rapi (tanpa kotak edit) sebagai gambar PNG ke WhatsApp atau aplikasi lain.
 - **Atur Biaya Admin Otomatis**  
   Bisa pakai biaya admin tetap, otomatis menyesuaikan nominal transaksi, atau disembunyikan dari struk.
+- **Cadangkan & Auto Backup Offline**  
+  Simpan cadangan riwayat, produk, dan setelan secara manual maupun otomatis ke folder pilihan di HP atau SD Card (cukup 1 file yang terus diperbarui).
 - **Daftar Produk**  
   Simpan daftar barang dan harganya supaya cetak struk jualan jauh lebih cepat.
 - **Riwayat & Laporan Pendapatan**  

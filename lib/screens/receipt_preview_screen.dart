@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,10 +30,61 @@ class ReceiptPreviewScreen extends StatefulWidget {
 }
 
 class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
+  static const _filesChannel = MethodChannel('com.printreceipt/files');
+
+  final GlobalKey _receiptBoundaryKey = GlobalKey();
   late ReceiptRecord _record;
   late bool _saved;
+  bool _isExportingImage = false;
 
   int get _paperWidthMm => widget.controller.settings.paperWidthMm;
+
+  Future<void> _shareAsImage() async {
+    if (_isExportingImage) return;
+    FocusScope.of(context).unfocus();
+    widget.controller.setSuppressResumeReconnect(true);
+    setState(() => _isExportingImage = true);
+    try {
+      await _saveOrUpdate();
+      await WidgetsBinding.instance.endOfFrame;
+      final boundary = _receiptBoundaryKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null) return;
+
+      final image = await boundary.toImage(pixelRatio: 3.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (byteData == null) return;
+
+      final safeId = _record.referenceNumber.isNotEmpty
+          ? _record.referenceNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '')
+          : _record.id;
+      final file = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}struk_$safeId.png',
+      );
+      await file.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
+
+      await _filesChannel.invokeMethod<bool>(
+        'shareImageFile',
+        {
+          'filePath': file.path,
+          'title': 'Bagikan Struk',
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal membagikan gambar struk: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingImage = false);
+      }
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        widget.controller.setSuppressResumeReconnect(false);
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -271,81 +324,24 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
             final settings = widget.controller.settings;
             final paperMm = _paperWidthMm;
             final cols = ReceiptFormatter.columnsForPaper(paperMm);
-            return Stack(
-              children: [
-                ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    18,
-                    6,
-                    18,
-                    (bottomSafe > 0 ? bottomSafe + 10 : 16) + 84,
-                  ),
-                  children: [
-                      // Read-only badge reflecting active paper width from Settings/Printer
-                      Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(999),
-                            color: AppColors.surfaceContainer,
-                          ),
-                          child: Text(
-                            'Kertas ${paperMm}mm • $cols kolom',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.inkMuted,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
+            final is80 = paperMm >= 80;
+            final monoStyle = TextStyle(
+              fontFamily: 'Google Sans Code',
+              fontSize: is80 ? 12.8 : 13.6,
+              height: 1.45,
+              color: const Color(0xFF1E1B18),
+              fontWeight: FontWeight.w400,
+            );
 
-                  // Interactive tappable thermal receipt preview
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final is80 = _paperWidthMm >= 80;
-                      final targetWidth = is80
-                          ? constraints.maxWidth
-                          : (constraints.maxWidth * 0.86).clamp(260.0, 326.0);
-                      final monoStyle = TextStyle(
-                        fontFamily: 'Google Sans Code',
-                        fontSize: is80 ? 12.8 : 13.6,
-                        height: 1.45,
-                        color: const Color(0xFF1E1B18),
-                        fontWeight: FontWeight.w400,
-                      );
-
-                      return Center(
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                          width: targetWidth,
-                          decoration: BoxDecoration(
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.08),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                                spreadRadius: -6,
-                              ),
-                            ],
-                          ),
-                          child: ClipPath(
-                            clipper: const _ReceiptTearClipper(),
-                            child: Container(
-                              color: Colors.white,
-                              padding: const EdgeInsets.fromLTRB(
-                                18,
-                                30,
-                                18,
-                                32,
-                              ),
-                              child: Column(
-                                children: [
+            Widget buildPaper(bool exportMode) => _ExportModeScope(
+                  isExporting: exportMode,
+                  child: ClipPath(
+                    clipper: const _ReceiptTearClipper(),
+                    child: Container(
+                      color: Colors.white,
+                      padding: const EdgeInsets.fromLTRB(18, 30, 18, 32),
+                      child: Column(
+                        children: [
                                   // Optional receipt logo (grayscale thermal look)
                                   if (settings.showLogo &&
                                       settings.logoPath.isNotEmpty &&
@@ -707,19 +703,21 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                   ),
                                   const SizedBox(height: 6),
 
-                                  // Notes (highlighted inline editor)
-                                  _InlineBoxEditor(
-                                    displayText: record.notes.trim().isEmpty
-                                        ? '+ Tambah catatan'
-                                        : 'Catatan: ${record.notes.trim()}',
-                                    rawValue: record.notes,
-                                    isPlaceholder: record.notes.trim().isEmpty,
-                                    textAlign: TextAlign.center,
-                                    style: monoStyle.copyWith(
-                                      fontSize: is80 ? 11.8 : 12.2,
+                                  // Notes (highlighted inline editor; hidden if empty when exporting PNG)
+                                  if (!exportMode ||
+                                      record.notes.trim().isNotEmpty)
+                                    _InlineBoxEditor(
+                                      displayText: record.notes.trim().isEmpty
+                                          ? '+ Tambah catatan'
+                                          : 'Catatan: ${record.notes.trim()}',
+                                      rawValue: record.notes,
+                                      isPlaceholder: record.notes.trim().isEmpty,
+                                      textAlign: TextAlign.center,
+                                      style: monoStyle.copyWith(
+                                        fontSize: is80 ? 11.8 : 12.2,
+                                      ),
+                                      onSave: (v) => _updateRecord(notes: v),
                                     ),
-                                    onSave: (v) => _updateRecord(notes: v),
-                                  ),
                                   const SizedBox(height: 14),
                                   Text(
                                     '** TRANSAKSI BERHASIL **',
@@ -742,12 +740,86 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+
+            final exportWidth = is80 ? 360.0 : 316.0;
+
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Off-screen clean plain-text copy used only during PNG capture
+                // so the visible preview NEVER flickers or jumps.
+                if (_isExportingImage)
+                  Positioned(
+                    left: -2000,
+                    top: 0,
+                    child: SizedBox(
+                      width: exportWidth,
+                      child: RepaintBoundary(
+                        key: _receiptBoundaryKey,
+                        child: buildPaper(true),
+                      ),
+                    ),
                   ),
-                ],
-              ),
+                ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    6,
+                    18,
+                    (bottomSafe > 0 ? bottomSafe + 10 : 16) + 84,
+                  ),
+                  children: [
+                    // Read-only badge reflecting active paper width from Settings/Printer
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          color: AppColors.surfaceContainer,
+                        ),
+                        child: Text(
+                          'Kertas ${paperMm}mm • $cols kolom',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Interactive tappable thermal receipt preview (always editable, never flickers)
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final targetWidth = is80
+                            ? constraints.maxWidth
+                            : (constraints.maxWidth * 0.86).clamp(260.0, 326.0);
+                        return Center(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            width: targetWidth,
+                            decoration: BoxDecoration(
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.08),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 8),
+                                  spreadRadius: -6,
+                                ),
+                              ],
+                            ),
+                            child: buildPaper(false),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
 
               // Floating bottom action buttons (no divider line, no background)
               Positioned(
@@ -792,6 +864,35 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                         color: AppColors.lime,
                         foregroundColor: AppColors.onLime,
                         onPressed: _handlePrint,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    M3Card(
+                      borderRadius: 999,
+                      padding: EdgeInsets.zero,
+                      color: AppColors.limeContainer,
+                      borderColor: AppColors.outline,
+                      elevation: 2,
+                      onTap: _shareAsImage,
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: _isExportingImage
+                            ? Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: AppColors.secondary,
+                                  ),
+                                ),
+                              )
+                            : Icon(
+                                Icons.share_rounded,
+                                size: 21,
+                                color: AppColors.secondary,
+                              ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -938,6 +1039,25 @@ class _ReceiptRow extends StatelessWidget {
   }
 }
 
+/// Inherited flag telling inline receipt editors to render as pure plain
+/// text (no highlight box or border) during PNG export.
+class _ExportModeScope extends InheritedWidget {
+  const _ExportModeScope({
+    required this.isExporting,
+    required super.child,
+  });
+
+  final bool isExporting;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ExportModeScope>()?.isExporting ??
+      false;
+
+  @override
+  bool updateShouldNotify(covariant _ExportModeScope oldWidget) =>
+      oldWidget.isExporting != isExporting;
+}
+
 /// Framed inline editor: looks like a neat bordered box around the text on the
 /// receipt, and turns directly into an auto-focused TextField when tapped.
 class _InlineBoxEditor extends StatefulWidget {
@@ -1043,6 +1163,19 @@ class _InlineBoxEditorState extends State<_InlineBoxEditor> {
             isDense: true,
             contentPadding: EdgeInsets.zero,
             border: InputBorder.none,
+          ),
+        ),
+      );
+    }
+
+    if (_ExportModeScope.of(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1),
+        child: Text(
+          widget.isPlaceholder ? '' : widget.displayText,
+          textAlign: widget.textAlign,
+          style: widget.style.copyWith(
+            color: const Color(0xFF1E1B18),
           ),
         ),
       );

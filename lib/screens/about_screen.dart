@@ -234,6 +234,21 @@ class AboutScreen extends StatelessWidget {
         subtitle: 'Baca teks screenshot otomatis langsung di perangkat.',
       ),
       (
+        icon: Icons.share_rounded,
+        title: 'Bagikan Struk sebagai Gambar',
+        subtitle: 'Kirim struk rapi (PNG) langsung ke WhatsApp & aplikasi lain.',
+      ),
+      (
+        icon: Icons.tune_rounded,
+        title: 'Biaya Admin Tetap & Dinamis',
+        subtitle: 'Atur admin tetap atau otomatis sesuai rentang nominal.',
+      ),
+      (
+        icon: Icons.backup_rounded,
+        title: 'Cadangkan & Auto Backup',
+        subtitle: 'Backup otomatis & pulihkan semua data di HP / SD Card.',
+      ),
+      (
         icon: Icons.bar_chart_rounded,
         title: 'Produk, Riwayat & Laporan',
         subtitle: 'Kelola barang dan pantau laporan harian s/d bulanan.',
@@ -241,7 +256,7 @@ class AboutScreen extends StatelessWidget {
       (
         icon: Icons.shield_outlined,
         title: '100% Offline & Aman',
-        subtitle: 'Semua data tersimpan lokal (SQLite) tanpa internet.',
+        subtitle: 'Semua data tersimpan lokal di perangkat tanpa internet.',
       ),
     ];
 

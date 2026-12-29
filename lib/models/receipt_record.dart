@@ -264,6 +264,14 @@ class AdminFeeTier {
       );
 }
 
+enum AutoBackupFrequency {
+  onChange('Setiap Perubahan'),
+  daily('Harian (1x sehari)');
+
+  const AutoBackupFrequency(this.label);
+  final String label;
+}
+
 class CounterSettings {
   const CounterSettings({
     this.storeName = '',
@@ -283,6 +291,12 @@ class CounterSettings {
     this.adminFeeTiers = const [],
     this.themePalette = AppThemePalette.sageMint,
     this.themeMode = AppThemeMode.light,
+    this.autoBackupEnabled = false,
+    this.autoBackupTreeUri = '',
+    this.autoBackupFolderLabel = '',
+    this.autoBackupFrequency = AutoBackupFrequency.onChange,
+    this.lastAutoBackupAt = '',
+    this.lastAutoBackupError = '',
   });
 
   final String storeName;
@@ -302,6 +316,12 @@ class CounterSettings {
   final List<AdminFeeTier> adminFeeTiers;
   final AppThemePalette themePalette;
   final AppThemeMode themeMode;
+  final bool autoBackupEnabled;
+  final String autoBackupTreeUri;
+  final String autoBackupFolderLabel;
+  final AutoBackupFrequency autoBackupFrequency;
+  final String lastAutoBackupAt;
+  final String lastAutoBackupError;
 
   /// Resolves the automatic admin fee for a transaction based on [showAdmin],
   /// [adminFeeMode] (`fixed` vs `dynamic` tiered ranges), and [amount].
@@ -340,6 +360,12 @@ class CounterSettings {
     List<AdminFeeTier>? adminFeeTiers,
     AppThemePalette? themePalette,
     AppThemeMode? themeMode,
+    bool? autoBackupEnabled,
+    String? autoBackupTreeUri,
+    String? autoBackupFolderLabel,
+    AutoBackupFrequency? autoBackupFrequency,
+    String? lastAutoBackupAt,
+    String? lastAutoBackupError,
   }) {
     return CounterSettings(
       storeName: storeName ?? this.storeName,
@@ -359,6 +385,13 @@ class CounterSettings {
       adminFeeTiers: adminFeeTiers ?? this.adminFeeTiers,
       themePalette: themePalette ?? this.themePalette,
       themeMode: themeMode ?? this.themeMode,
+      autoBackupEnabled: autoBackupEnabled ?? this.autoBackupEnabled,
+      autoBackupTreeUri: autoBackupTreeUri ?? this.autoBackupTreeUri,
+      autoBackupFolderLabel:
+          autoBackupFolderLabel ?? this.autoBackupFolderLabel,
+      autoBackupFrequency: autoBackupFrequency ?? this.autoBackupFrequency,
+      lastAutoBackupAt: lastAutoBackupAt ?? this.lastAutoBackupAt,
+      lastAutoBackupError: lastAutoBackupError ?? this.lastAutoBackupError,
     );
   }
 
@@ -380,6 +413,12 @@ class CounterSettings {
     'adminFeeTiers': adminFeeTiers.map((e) => e.toJson()).toList(),
     'themePalette': themePalette.name,
     'themeMode': themeMode.name,
+    'autoBackupEnabled': autoBackupEnabled,
+    'autoBackupTreeUri': autoBackupTreeUri,
+    'autoBackupFolderLabel': autoBackupFolderLabel,
+    'autoBackupFrequency': autoBackupFrequency.name,
+    'lastAutoBackupAt': lastAutoBackupAt,
+    'lastAutoBackupError': lastAutoBackupError,
   };
 
   factory CounterSettings.fromJson(Map<String, dynamic> json) {
@@ -409,6 +448,11 @@ class CounterSettings {
       (e) => e.name == modeName,
       orElse: () => AppThemeMode.light,
     );
+    final freqName = json['autoBackupFrequency'] as String? ?? 'onChange';
+    final autoBackupFrequency = AutoBackupFrequency.values.firstWhere(
+      (e) => e.name == freqName,
+      orElse: () => AutoBackupFrequency.onChange,
+    );
     return CounterSettings(
       storeName: json['storeName'] as String? ?? '',
       storeAddress: json['storeAddress'] as String? ?? '',
@@ -427,6 +471,12 @@ class CounterSettings {
       adminFeeTiers: adminFeeTiers,
       themePalette: themePalette,
       themeMode: themeMode,
+      autoBackupEnabled: json['autoBackupEnabled'] as bool? ?? false,
+      autoBackupTreeUri: json['autoBackupTreeUri'] as String? ?? '',
+      autoBackupFolderLabel: json['autoBackupFolderLabel'] as String? ?? '',
+      autoBackupFrequency: autoBackupFrequency,
+      lastAutoBackupAt: json['lastAutoBackupAt'] as String? ?? '',
+      lastAutoBackupError: json['lastAutoBackupError'] as String? ?? '',
     );
   }
 }

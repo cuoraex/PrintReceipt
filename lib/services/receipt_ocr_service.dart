@@ -1,15 +1,88 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
 import '../models/receipt_record.dart';
 import 'receipt_formatter.dart';
 
+/// Top-level isolate function for lightweight image preprocessing before OCR.
+/// Returns a temp file path if preprocessing was needed (dark-mode screenshot
+/// or low-resolution compressed image), or `null` to use the original file.
+String? _preprocessImageForOcr(String sourcePath) {
+  try {
+    final bytes = File(sourcePath).readAsBytesSync();
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) return null;
+
+    // Sample luminance on a fast 16x16 grid to detect dark-mode screenshots.
+    double lumaSum = 0;
+    int samples = 0;
+    final stepX = math.max(1, decoded.width ~/ 16);
+    final stepY = math.max(1, decoded.height ~/ 16);
+    for (int y = 0; y < decoded.height; y += stepY) {
+      for (int x = 0; x < decoded.width; x += stepX) {
+        final p = decoded.getPixel(x, y);
+        lumaSum += 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        samples++;
+      }
+    }
+    final avgLuma = samples > 0 ? lumaSum / samples : 255.0;
+    final isDarkMode = avgLuma < 110.0;
+    final isLowRes = decoded.width < 720;
+
+    if (!isDarkMode && !isLowRes) return null;
+
+    var processed = decoded;
+    if (isLowRes) {
+      final targetWidth = math.min(1080, decoded.width * 2);
+      processed = img.copyResize(
+        processed,
+        width: targetWidth,
+        interpolation: img.Interpolation.cubic,
+      );
+    }
+    if (isDarkMode) {
+      processed = img.invert(processed);
+      processed = img.contrast(processed, contrast: 115);
+    }
+
+    final outPath =
+        '${Directory.systemTemp.path}${Platform.pathSeparator}ocr_prep_${DateTime.now().microsecondsSinceEpoch}.png';
+    File(outPath).writeAsBytesSync(img.encodePng(processed));
+    return outPath;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Source application or bank identified from unique screenshot fingerprints.
+enum OcrSourceApp {
+  shopeePay('ShopeePay'),
+  goPay('GoPay'),
+  dana('DANA'),
+  myBca('myBCA'),
+  bcaMobile('BCA mobile'),
+  bluBca('Blu by BCA'),
+  brimo('BRImo'),
+  bniMobile('BNI Mobile'),
+  bjbMobile('BJB Mobile'),
+  livinMandiri('Livin\' by Mandiri'),
+  flip('Flip'),
+  mitraBukalapak('Mitra Bukalapak'),
+  unknown('Umum');
+
+  const OcrSourceApp(this.label);
+  final String label;
+}
+
 class ParsedReceiptData {
   const ParsedReceiptData({
     required this.rawText,
+    this.sourceApp = OcrSourceApp.unknown,
     this.provider = '',
     this.customerName = '',
     this.accountNumber = '',
@@ -21,6 +94,7 @@ class ParsedReceiptData {
   });
 
   final String rawText;
+  final OcrSourceApp sourceApp;
   final String provider;
   final String customerName;
   final String accountNumber;
@@ -37,6 +111,23 @@ class ParsedReceiptData {
 /// position so labels stay paired with their values.
 class ReceiptOcrService {
   const ReceiptOcrService();
+
+  // Reuse a single TextRecognizer instance across scans so ML Kit does not
+  // reload its TFLite models from disk on every screenshot.
+  static TextRecognizer? _sharedRecognizer;
+
+  static TextRecognizer _getRecognizer() {
+    return _sharedRecognizer ??=
+        TextRecognizer(script: TextRecognitionScript.latin);
+  }
+
+  static Future<void> disposeSharedRecognizer() async {
+    final r = _sharedRecognizer;
+    _sharedRecognizer = null;
+    if (r != null) {
+      await r.close();
+    }
+  }
 
   static const _transferProviders = [
     'Bank Jabar & Banten',
@@ -85,6 +176,7 @@ class ReceiptOcrService {
     'Multifinance',
     'IndiHome',
     'Telkomsel',
+    'Telkom',
     'BPJS',
     'PDAM',
     'PLN',
@@ -113,17 +205,30 @@ class ReceiptOcrService {
     String path,
     ReceiptType type,
   ) async {
-    final inputImage = InputImage.fromFilePath(path);
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    final combinedText = await _recognizeTextFromFile(path);
+    return parseText(combinedText, type);
+  }
+
+  Future<String> _recognizeTextFromFile(String path) async {
+    final preprocessedPath = await compute(_preprocessImageForOcr, path);
+    final effectivePath = preprocessedPath ?? path;
     try {
+      final inputImage = InputImage.fromFilePath(effectivePath);
+      final recognizer = _getRecognizer();
       final recognized = await recognizer.processImage(inputImage);
       final orderedLines = _reconstructRows(recognized);
       final combinedText =
           orderedLines.isNotEmpty ? orderedLines.join('\n') : recognized.text;
-      debugPrint('=== OCR RAW LINES ===\n$combinedText\n=====================');
-      return parseText(combinedText, type);
+      if (kDebugMode) {
+        debugPrint('=== OCR RAW LINES ===\n$combinedText\n=====================');
+      }
+      return combinedText;
     } finally {
-      await recognizer.close();
+      if (preprocessedPath != null) {
+        try {
+          await File(preprocessedPath).delete();
+        } catch (_) {}
+      }
     }
   }
 
@@ -204,14 +309,449 @@ class ReceiptOcrService {
     }).toList();
   }
 
-  /// Extracts structured fields from reconstructed OCR text.
+  /// Identifies which bank/e-wallet app produced the screenshot using
+  /// unique UI phrases ("fingerprints") rather than the destination bank name.
+  OcrSourceApp detectSourceApp(String rawText) {
+    final lower = rawText.toLowerCase();
+
+    if (lower.contains('mitra') && lower.contains('bukalapak') ||
+        lower.contains('partner bukalapak')) {
+      return OcrSourceApp.mitraBukalapak;
+    }
+    if (lower.contains('pt fliptech lentera') ||
+        RegExp(r'\bid\s*#\s*ft\d+').hasMatch(lower) ||
+        lower.contains('transaksi berhasil diproses')) {
+      return OcrSourceApp.flip;
+    }
+    if (lower.contains('no. ref blu') ||
+        lower.contains('haloblu') ||
+        lower.contains('bluvirtual card')) {
+      return OcrSourceApp.bluBca;
+    }
+    if (lower.contains('m-transfer') ||
+        (lower.contains('ke rekening tujuan') &&
+            lower.contains('nominal transfer'))) {
+      return OcrSourceApp.bcaMobile;
+    }
+    if (lower.contains('grup bca') ||
+        lower.contains('transfer ke bca virtual account') ||
+        lower.contains('transfer ke rekening bca') ||
+        lower.contains('pembayaran qris berhasil')) {
+      return OcrSourceApp.myBca;
+    }
+    if (lower.contains('ke nomer rekening') ||
+        lower.contains('tabungan tandamata') ||
+        lower.contains('atas nama rekening asal') ||
+        lower.contains('no. resi/trace')) {
+      return OcrSourceApp.bjbMobile;
+    }
+    if (lower.contains('jenis layanan') &&
+        (lower.contains('nomor journal') ||
+            lower.contains('rekening debet') ||
+            lower.contains('batas maksimum'))) {
+      return OcrSourceApp.bniMobile;
+    }
+    if (lower.contains('livin') ||
+        (lower.contains('metode transfer') &&
+            lower.contains('keterangan transaksi'))) {
+      return OcrSourceApp.livinMandiri;
+    }
+    if (lower.contains('sumber dana') &&
+        lower.contains('bank tujuan') &&
+        lower.contains('nomor tujuan')) {
+      return OcrSourceApp.brimo;
+    }
+    if (lower.contains('saldo shopeepay') ||
+        lower.contains('order sn') ||
+        lower.contains('transaksi sn') ||
+        lower.contains('rincian transfer bank')) {
+      return OcrSourceApp.shopeePay;
+    }
+    if (lower.contains('ditransfer ke') ||
+        lower.contains('tabungan by jago') ||
+        lower.contains('gobills') ||
+        lower.contains('dikirim dari app gopay') ||
+        lower.contains('id transaksi gojek')) {
+      return OcrSourceApp.goPay;
+    }
+    if (lower.contains('dana id') ||
+        lower.contains('dana balance') ||
+        lower.contains('smartpay') ||
+        lower.contains('need some help?')) {
+      return OcrSourceApp.dana;
+    }
+
+    return OcrSourceApp.unknown;
+  }
+
+  /// Extracts structured fields by routing to the matching per-app/per-bank
+  /// parser template, with the general parser as fallback.
   ParsedReceiptData parseText(String rawText, ReceiptType type) {
     final lines = rawText
         .split('\n')
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
+    final sourceApp = detectSourceApp(rawText);
 
+    return switch (sourceApp) {
+      OcrSourceApp.bniMobile => _parseBniMobile(lines, rawText, type),
+      OcrSourceApp.flip => _parseFlip(lines, rawText, type),
+      OcrSourceApp.bjbMobile => _parseBjbMobile(lines, rawText, type),
+      OcrSourceApp.bluBca => _parseBluBca(lines, rawText, type),
+      OcrSourceApp.myBca => _parseMyBca(lines, rawText, type),
+      OcrSourceApp.bcaMobile => _parseBcaMobile(lines, rawText, type),
+      OcrSourceApp.brimo => _parseBrimo(lines, rawText, type),
+      OcrSourceApp.livinMandiri => _parseLivinMandiri(lines, rawText, type),
+      OcrSourceApp.mitraBukalapak => _parseMitraBukalapak(lines, rawText, type),
+      OcrSourceApp.shopeePay ||
+      OcrSourceApp.goPay ||
+      OcrSourceApp.dana ||
+      OcrSourceApp.unknown =>
+        _parseGeneric(lines, rawText, type, sourceApp),
+    };
+  }
+
+  String _normalizeAccountToken(String raw) => raw
+      .replaceAllMapped(
+        RegExp(r'(?<=[\d\s\-])[Oo](?=\d)|(?<=\d)[Oo](?=\d|\s|$)'),
+        (_) => '0',
+      )
+      .replaceAll(RegExp(r'\s+'), '');
+
+  String _firstLabelValue(List<String> lines, RegExp pattern) {
+    for (final line in lines) {
+      final m = pattern.firstMatch(line);
+      if (m != null) {
+        final v = (m.group(1) ?? '').trim();
+        if (v.isNotEmpty) return v;
+      }
+    }
+    return '';
+  }
+
+  ParsedReceiptData _parseBniMobile(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback = _parseGeneric(lines, rawText, type, OcrSourceApp.bniMobile);
+    final service = _firstLabelValue(
+      lines,
+      RegExp(r'^jenis\s*layanan\s*[:\-]?\s*(.+)$', caseSensitive: false),
+    );
+    final name = _cleanName(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^nama\s*[:\-]?\s*(.+)$', caseSensitive: false),
+      ),
+    );
+    final ref = _firstLabelValue(
+      lines,
+      RegExp(r'^nomor\s*referensi\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
+          caseSensitive: false),
+    );
+    final phone =
+        RegExp(r'\b(08\d{8,11})\b').firstMatch(lines.join(' '))?.group(1) ?? '';
+
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.bniMobile,
+      provider: service.isNotEmpty ? service : fallback.provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: phone.isNotEmpty ? phone : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: ref.isNotEmpty ? ref : fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseFlip(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback = _parseGeneric(lines, rawText, type, OcrSourceApp.flip);
+    final provider = _firstLabelValue(
+      lines,
+      RegExp(r'^bank\s*penerima\s*[:\-]?\s*(.+)$', caseSensitive: false),
+    );
+    final name = _cleanName(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^penerima\s*[:\-]?\s*(.+)$', caseSensitive: false),
+      ),
+    );
+    final account = _normalizeAccountToken(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^nomor\s*rekening\s*[:\-]?\s*([\d\s\-*•]{6,26})',
+            caseSensitive: false),
+      ),
+    );
+    final flipId = RegExp(r'\bID\s*#\s*([A-Z0-9]{6,24})\b', caseSensitive: false)
+            .firstMatch(rawText)
+            ?.group(1) ??
+        '';
+
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.flip,
+      provider: provider.isNotEmpty ? provider : fallback.provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: account.isNotEmpty ? account : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: flipId.isNotEmpty ? flipId : fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseBjbMobile(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback = _parseGeneric(lines, rawText, type, OcrSourceApp.bjbMobile);
+    final account = _normalizeAccountToken(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^ke\s*nom[oe]r\s*rekening\s*[:\-]?\s*([\d\s\-*•]{6,26})',
+            caseSensitive: false),
+      ),
+    );
+    final name = _cleanName(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^nama\s*penerima\s*[:\-]?\s*(.+)$', caseSensitive: false),
+      ),
+    );
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.bjbMobile,
+      provider: fallback.provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: account.isNotEmpty ? account : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseBluBca(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback = _parseGeneric(lines, rawText, type, OcrSourceApp.bluBca);
+    final refBlu = RegExp(
+      r'no\.?\s*ref\s*blu\s*[:\-]?\s*([\d\s]{8,28})',
+      caseSensitive: false,
+    ).firstMatch(rawText)?.group(1)?.replaceAll(RegExp(r'\s+'), '');
+
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.bluBca,
+      provider: fallback.provider,
+      customerName: fallback.customerName,
+      accountNumber: fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber:
+          (refBlu != null && refBlu.isNotEmpty) ? refBlu : fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseMyBca(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    return _parseGeneric(lines, rawText, type, OcrSourceApp.myBca);
+  }
+
+  ParsedReceiptData _parseBcaMobile(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback =
+        _parseGeneric(lines, rawText, type, OcrSourceApp.bcaMobile);
+    String name = '';
+    String bankLine = '';
+    String account = '';
+    for (int i = 0; i < lines.length; i++) {
+      if (RegExp(r'^ke\s*rekening\s*tujuan$', caseSensitive: false)
+          .hasMatch(lines[i])) {
+        if (i + 1 < lines.length) name = _cleanName(lines[i + 1]);
+        if (i + 2 < lines.length) bankLine = lines[i + 2].trim();
+        if (i + 3 < lines.length) {
+          final cand = _normalizeAccountToken(lines[i + 3]);
+          if (RegExp(r'^\d{6,20}$').hasMatch(cand)) account = cand;
+        }
+        break;
+      }
+    }
+    final bankUpper = bankLine.toUpperCase();
+    String provider = fallback.provider;
+    if (bankUpper.contains('BLU')) {
+      provider = 'Blu';
+    } else if (bankLine.isNotEmpty) {
+      for (final p in _transferProviders) {
+        if (bankUpper.contains(p.toUpperCase())) {
+          provider = p;
+          break;
+        }
+      }
+    }
+    final ref = _firstLabelValue(
+      lines,
+      RegExp(r'^no\.?\s*ref\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
+          caseSensitive: false),
+    );
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.bcaMobile,
+      provider: provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: account.isNotEmpty ? account : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: ref.isNotEmpty ? ref : fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseBrimo(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback = _parseGeneric(lines, rawText, type, OcrSourceApp.brimo);
+    final name = _cleanName(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^nama\s*tujuan\s*[:\-]?\s*(.+)$', caseSensitive: false),
+      ),
+    );
+    final account = _normalizeAccountToken(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^nomor\s*tujuan\s*[:\-]?\s*([\d\s\-*•]{6,26})',
+            caseSensitive: false),
+      ),
+    );
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.brimo,
+      provider: fallback.provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: account.isNotEmpty ? account : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseLivinMandiri(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback =
+        _parseGeneric(lines, rawText, type, OcrSourceApp.livinMandiri);
+    String name = '';
+    String provider = fallback.provider;
+    String account = '';
+    for (int i = 0; i < lines.length; i++) {
+      if (RegExp(r'^penerima$', caseSensitive: false).hasMatch(lines[i])) {
+        if (i + 1 < lines.length) name = _cleanName(lines[i + 1]);
+        if (i + 2 < lines.length) {
+          final bankLine = lines[i + 2];
+          final bankUpper = bankLine.toUpperCase();
+          for (final p in _transferProviders) {
+            if (bankUpper.contains(p.toUpperCase())) {
+              provider = p;
+              break;
+            }
+          }
+          final accMatch = RegExp(r'([\d][\d\s\-]{5,24})').firstMatch(
+            _normalizeAccountToken(bankLine),
+          );
+          if (accMatch != null) account = accMatch.group(1)!.trim();
+        }
+        break;
+      }
+    }
+    String ref = '';
+    for (int i = 0; i < lines.length; i++) {
+      if (RegExp(r'no\.?\s*ref\.?\s*$', caseSensitive: false)
+              .hasMatch(lines[i]) &&
+          i + 1 < lines.length) {
+        final cand = lines[i + 1].replaceAll(RegExp(r'\s+'), '');
+        if (RegExp(r'^[A-Za-z0-9]{10,32}$').hasMatch(cand) &&
+            RegExp(r'\d').hasMatch(cand)) {
+          ref = cand;
+          break;
+        }
+      }
+    }
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.livinMandiri,
+      provider: provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: account.isNotEmpty ? account : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: ref.isNotEmpty ? ref : fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseMitraBukalapak(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback =
+        _parseGeneric(lines, rawText, type, OcrSourceApp.mitraBukalapak);
+    final name = _cleanName(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^nama(?:\s*lengkap)?\s*[:\-]?\s*(.+)$', caseSensitive: false),
+      ),
+    );
+    final phone = _normalizeAccountToken(
+      _firstLabelValue(
+        lines,
+        RegExp(r'^(?:nomor\s*telepon|nomor\s*va(?:\s*kk)?|idpel)\s*[:\-]?\s*([\d\s\-]{6,24})',
+            caseSensitive: false),
+      ),
+    );
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.mitraBukalapak,
+      provider: fallback.provider,
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: phone.isNotEmpty ? phone : fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
+  ParsedReceiptData _parseGeneric(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+    OcrSourceApp sourceApp,
+  ) {
     final destLines = _extractDestinationLines(lines);
     final provider = _detectProvider(lines, destLines, rawText, type);
     final amount = _extractAmount(lines, rawText);
@@ -226,6 +766,7 @@ class ReceiptOcrService {
 
     return ParsedReceiptData(
       rawText: rawText,
+      sourceApp: sourceApp,
       provider: provider,
       customerName: customerName,
       accountNumber: accountNumber,
@@ -242,7 +783,7 @@ class ReceiptOcrService {
     // High-priority phrases allowed anywhere on the line (survives diagonal
     // watermarks like "Pay Kirim Ke ASEP RONAL PRAYOGA" or "S Kirim Ke ...").
     final priorityRegex = RegExp(
-      r'(?:kirim\s*ke|bayar\s*ke|transfer\s*ke|ditransfer\s*ke|payment\s*to|receiver\s*detail|tujuan\s*transfer|tujuan\s*transaksi|rekening\s*tujuan|bank\s*tujuan)\s*[:\-]?\s*(.*)$',
+      r'(?:kirim\s*ke|bayar\s*ke|pembayaran\s*ke|transfer\s*ke|ditransfer\s*ke|payment\s*to|receiver\s*detail|tujuan\s*transfer|tujuan\s*transaksi|rekening\s*tujuan|bank\s*tujuan)\s*[:\-]?\s*(.*)$',
       caseSensitive: false,
     );
     // Lower-priority anchored labels (must be at start of line).
@@ -348,7 +889,7 @@ class ReceiptOcrService {
       final next = lines[j];
       if (_ignoredSenderRegex.hasMatch(next)) break;
       if (RegExp(
-        r'^(?:waktu|tanggal|sumber|jumlah|total|nominal|rincian|order\s*sn|no\.?\s*ref|deskripsi|catatan|biaya)\b',
+        r'^(?:waktu|tanggal|sumber|jumlah|total|nominal|rincian|order\s*sn|(?:no\.?|nomor)\s*ref(?:erensi)?|nomor\s*journal|deskripsi|catatan|biaya|pengakuisisi|acquirer|rrn|lokasi\s*merchant|merchant\s*pan|terminal\s*id|customer\s*pan)\b',
         caseSensitive: false,
       ).hasMatch(next)) {
         break;
@@ -444,6 +985,21 @@ class ReceiptOcrService {
     );
 
     // 1. Priority explicit payment/transfer labels (ID & EN across banks/e-wallets).
+    //    Check exact final payment labels first (so "Total Pembayaran" beats
+    //    "Total Tagihan" on ShopeePay bill receipts with vouchers).
+    final topPriorityAmount = RegExp(
+      r'(?:total\s*pembayaran|total\s*payment|total\s*dibayar|total\s*bayar)\D{0,16}(?:IDR|Rp\.?)?\s*([\d.,]{4,20})',
+      caseSensitive: false,
+    );
+    for (final line in lines) {
+      if (ignoredAmountLine.hasMatch(line)) continue;
+      final match = topPriorityAmount.firstMatch(line);
+      if (match != null) {
+        final parsed = _normalizeCurrency(match.group(1) ?? '');
+        if (parsed >= 1000 && parsed < 500000000) return parsed;
+      }
+    }
+
     final labeledPattern = RegExp(
       r'(?:kamu\s*membayar|jumlah\s*kirim\s*uang|jumlah\s*pembayaran|total\s*pembayaran|total\s*payment|total\s*dibayar|total\s*debet|total\s*nominal|total\s*bayar|rp\s*bayar|total\s*transaksi|nominal\s*transfer|nominal|jumlah\s*transfer|jumlah\s*bayar|jumlah\s*nominal|jumlah\s*uang|harga\s*token|tagihan|total)\D{0,16}(?:IDR|Rp\.?)?\s*([\d.,]{4,20})',
       caseSensitive: false,
@@ -500,15 +1056,17 @@ class ReceiptOcrService {
         .trim();
 
     bool isSnContinuation(String rawLine) {
-      final compact = rawLine
-          .replaceAll(RegExp(r'\s+'), '')
-          .replaceAll(RegExp(r'[\[\]|•]+$'), '');
+      final trimmed = rawLine.trim();
+      // Wrapped SN continuation lines are single continuous tokens with NO spaces
+      // (never labeled lines like "Nomor Journal 998576").
+      if (trimmed.contains(RegExp(r'\s'))) return false;
+      final compact = trimmed.replaceAll(RegExp(r'[\[\]|•]+$'), '');
       if (compact.length < 5 || compact.length > 28) return false;
       if (!RegExp(r'^[A-Za-z0-9\-]+$').hasMatch(compact)) return false;
       // Must contain at least one digit so plain words (e.g. "Download") never append.
       if (!RegExp(r'\d').hasMatch(compact)) return false;
       return !RegExp(
-        r'^(?:download|aplikasi|shopee|berhasil|selesai|waktu|tanggal|status|sumber|jumlah|total|nominal|rincian|gratis|biaya|admin|referensi|deskripsi|catatan|no\.?ref|npwp)',
+        r'^(?:download|aplikasi|shopee|berhasil|selesai|waktu|tanggal|status|sumber|jumlah|total|nominal|rincian|gratis|biaya|admin|referensi|deskripsi|catatan|no\.?ref|nomor|journal|npwp)',
         caseSensitive: false,
       ).hasMatch(compact);
     }
@@ -558,7 +1116,11 @@ class ReceiptOcrService {
       final match = snPattern.firstMatch(lines[i]);
       if (match != null) {
         final base = cleanRef(match.group(1) ?? '');
-        if (isValidRefToken(base)) return stitchContinuation(base, i + 1);
+        // Stitch wrapped line 2 BEFORE validating digits, since line 1 of some
+        // ShopeePay SNs (e.g. "UWSYZOJKTUUTZWUOYJ") is pure letters while
+        // line 2 ("2MZGDFS15ZY") contains digits.
+        final stitched = stitchContinuation(base, i + 1);
+        if (isValidRefToken(stitched)) return stitched;
       }
       if (RegExp(
             r'^(order\s*sn|transaksi\s*sn|external\s*serial\s*number|serial\s*number|sn)$',
@@ -598,6 +1160,21 @@ class ReceiptOcrService {
     if (refBluMatch != null) {
       final compact = refBluMatch.group(1)!.replaceAll(RegExp(r'\s+'), '');
       if (isValidRefToken(compact)) return compact;
+    }
+
+    // 2b. Prioritize `No. Referensi` / `Nomor Referensi` ahead of `RRN`
+    //     so myBCA QRIS receipts keep their full reference number.
+    final refPrimaryPattern = RegExp(
+      r'(?:no\.?\s*ref(?:erensi)?(?:\s*/\s*journal)?|nomor\s*referensi|id\s*referensi|ref(?:erensi)?\s*id|no\.?\s*pesanan)\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
+      caseSensitive: false,
+    );
+    for (int i = 0; i < lines.length; i++) {
+      final match = refPrimaryPattern.firstMatch(lines[i]);
+      if (match != null) {
+        final base = cleanRef(match.group(1) ?? '');
+        final stitched = stitchContinuation(base, i + 1);
+        if (isValidRefToken(stitched)) return stitched;
+      }
     }
 
     final refFallbackPattern = RegExp(
@@ -645,14 +1222,17 @@ class ReceiptOcrService {
     s = s.replaceAll(RegExp(r'\b(?:s?ho)?pee[a-z]{0,5}\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
     // Strip tiny bank logo text or inline field labels accidentally kept at start
-    // (e.g. "bank bjb ", "hank bib ", "BUBRI ", "Name ", "Nama ", "KBRI ", "BRI ", "S ")
+    // (e.g. "bank bjb ", "hank bib ", "BUBRI ", "BBBRI ", "ncA ", "Name ", "Nama ", "KBRI ", "BRI ", "S ")
     s = s.replaceAll(
       RegExp(
-        r'^(?:nama\s*tujuan|nama\s*penerima|name|nama|[bh]ank\s+[a-z0-9]{2,6}|b[ru]bri|k?bri|bca|bni|bsi|s|o)\s*[:\-]?\s+',
+        r'^(?:nama\s*tujuan|nama\s*penerima|name|nama|[bh]ank\s+[a-z0-9]{2,6}|k?b{0,2}[ru]?bri|[bn]ca|bni|bsi|s|o)\s*[:\-]?\s+',
         caseSensitive: false,
       ),
       '',
     );
+    // Strip leading garbled bank-logo OCR tokens containing non-ASCII chars
+    // (e.g. "wấn NIRWAN NURJAMAN" from ShopeePay BJB logo icon).
+    s = s.replaceAll(RegExp(r'^\S*[^\x00-\x7F]\S*\s+'), '');
     // Strip trailing parenthesized account numbers e.g. "Budi (123456789)"
     s = s.replaceAll(RegExp(r'\s*\([\d\s\-*]+\)\s*$'), '').trim();
     return s;
@@ -667,8 +1247,16 @@ class ReceiptOcrService {
         s.length <= 40) {
       return true;
     }
-    final hasDigits =
-        RegExp(r'\d{6,}').hasMatch(s.replaceAll(RegExp(r'[\s\-]'), ''));
+    // Normalize OCR O->0 confusion before counting digits (e.g. "BCA -1570 347O 35", "692 - O01 - 5369")
+    final normalizedDigits = s
+        .replaceAllMapped(
+          RegExp(r'(?<=[\d\s\-])[Oo](?=\d)|(?<=\d)[Oo](?=\d|\s|$)'),
+          (_) => '0',
+        )
+        .replaceAll(RegExp(r'[\s\-]'), '');
+    final hasDigits = RegExp(r'\d{6,}|[*•]{3,}\d{3,}|\d{3,}[*•]{3,}').hasMatch(
+      normalizedDigits,
+    );
     if (!hasDigits) return false;
     return _transferProviders.any((p) => upper.contains(p.toUpperCase()));
   }
@@ -685,7 +1273,18 @@ class ReceiptOcrService {
         }
         final cleaned = _cleanName(d);
         if (cleaned.length < 2) continue;
-        if (_looksLikeNumberOnly(cleaned) ||
+        final isProviderOnly = _transferProviders.any(
+          (p) => p.toUpperCase() == cleaned.toUpperCase(),
+        );
+        if (isProviderOnly) {
+          if (nameParts.isNotEmpty) break;
+          continue;
+        }
+        final normalizedForNumCheck = cleaned.replaceAllMapped(
+          RegExp(r'(?<=[\d\s\-])[Oo](?=\d)|(?<=\d)[Oo](?=\d|\s|$)'),
+          (_) => '0',
+        );
+        if (_looksLikeNumberOnly(normalizedForNumCheck) ||
             _looksLikeBankAccountLine(cleaned) ||
             _ignoredSenderRegex.hasMatch(cleaned)) {
           if (nameParts.isNotEmpty) break;
@@ -698,7 +1297,7 @@ class ReceiptOcrService {
 
     // 2. Fallback: explicit labeled name lines across receipt (ID & EN, skipping sender/source).
     final labelRegex = RegExp(
-      r'^(?:kirim\s*ke|bayar\s*ke|transfer\s*ke|ditransfer\s*ke|payment\s*to|merchant\s*name|nama\s*penerima|penerima|nama\s*pelanggan|pelanggan|kepada|nama\s*tujuan|ke\s*rekening|ke|nama|name)\s*[:\-]?\s*(.*)$',
+      r'^(?:kirim\s*ke|bayar\s*ke|transfer\s*ke|ditransfer\s*ke|payment\s*to|merchant\s*name|nama\s*penerima|penerima|nama\s*pelanggan|nama\s*lengkap|pelanggan|kepada|nama\s*tujuan|ke\s*rekening|ke|nama|name)\s*[:\-]?\s*(.*)$',
       caseSensitive: false,
     );
     for (int i = 0; i < lines.length; i++) {
@@ -739,10 +1338,10 @@ class ReceiptOcrService {
         if (last4 != null) return '••••${last4.group(1)}';
       }
       final normalized = d.replaceAllMapped(
-        RegExp(r'(?<=\d)[Oo](?=\d|\s|$)'),
+        RegExp(r'(?<=[\d\s\-])[Oo](?=\d)|(?<=\d)[Oo](?=\d|\s|$)'),
         (_) => '0',
       );
-      final match = RegExp(r'([\d][\d\s\-*•]{5,26}[\d*])').firstMatch(normalized);
+      final match = RegExp(r'([\d*•][\d\s\-*•]{5,26}[\d*])').firstMatch(normalized);
       if (match != null) {
         final raw = (match.group(1) ?? '').trim();
         final digits = raw.replaceAll(RegExp(r'[^0-9*•]'), '');
@@ -761,7 +1360,7 @@ class ReceiptOcrService {
     if (goBillsMatch != null) return goBillsMatch.group(1) ?? '';
 
     final labelRegex = RegExp(
-      r'(?:ke\s*nom[oe]r\s*rekening|no\.?\s*rekening(?:\s*tujuan)?|rekening\s*tujuan|tujuan\s*rekening|rek\.?\s*tujuan|ke\s*rekening|bank\s*account|dana\s*account|nomor\s*hp\s*/\s*tujuan|no\.?\s*tujuan|nomor\s*tujuan|tujuan|id\s*pel(?:anggan)?|no\.?\s*meter|nomor\s*meter|idpel|no\.?\s*tagihan|nomor\s*va|no\.?\s*(?:[a-z]{2,10}\s+)?virtual\s*account|virtual\s*account)\s*[:\-]?\s*(?:[A-Za-z]+\s*)?([\d•*\s\-]{4,28})',
+      r'(?:ke\s*nom[oe]r\s*rekening|no\.?\s*rekening(?:\s*tujuan)?|rekening\s*tujuan|tujuan\s*rekening|rek\.?\s*tujuan|ke\s*rekening|bank\s*account|dana\s*account|nomor\s*hp\s*/\s*tujuan|no\.?\s*tujuan|nomor\s*tujuan|nomor\s*telepon|no\.?\s*telepon|tujuan|id\s*pel(?:anggan)?|no\.?\s*meter|nomor\s*meter|idpel|no\.?\s*tagihan|nomor\s*va(?:\s*kk)?|no\.?\s*(?:[a-z]{2,10}\s+)?virtual\s*account|virtual\s*account)\s*[:\-]?\s*(?:[A-Za-z]+\s*)?([\d•*\s\-]{4,28})',
       caseSensitive: false,
     );
     for (int i = 0; i < lines.length; i++) {
@@ -832,13 +1431,27 @@ class ReceiptOcrService {
   }
 
   String _extractBillPeriod(String rawText) {
+    // 1. Compact BL/TH style (e.g. "BL/TH DES26", "Bulan/Tahun JAN 2026").
     final blth = RegExp(
-      r'(?:bl\s*/\s*th|bulan\s*/\s*tahun|periode(?:\s*tagihan)?)\s*[:\-]?\s*([A-Z]{3}\s*\d{2,4})',
+      r'(?:bl\s*/\s*th|bulan\s*/\s*tahun)\s*[:\-]?\s*([A-Z]{3}\s*\d{2,4})',
       caseSensitive: false,
     ).firstMatch(rawText);
     if (blth != null) {
       return blth.group(1)!.replaceAll(RegExp(r'\s+'), '').toUpperCase();
     }
+
+    // 2. General Periode label (BPJS, PDAM, internet, etc.):
+    //    - "Periode: 1 Bulan" / "Periode 2 Bln"
+    //    - "Periode: Desember 2026" / "Periode Okt 2026"
+    //    - "Periode: 12/2026" / "Periode 2026-12"
+    final periode = RegExp(
+      r'periode(?:\s*(?:tagihan|pembayaran|bayar))?\s*[:\-]?\s*(\d{1,2}\s*(?:bulan|bln)\b|(?:jan|feb|mar|apr|mei|may|jun|jul|agu|agt|aug|sep|okt|oct|nov|des|dec)[a-z]*\s*\d{2,4}|\d{1,2}\s*[\/\-]\s*\d{2,4}|\d{4}\s*[\/\-]\s*\d{1,2})',
+      caseSensitive: false,
+    ).firstMatch(rawText);
+    if (periode != null) {
+      return periode.group(1)!.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
+    }
+
     return '';
   }
 

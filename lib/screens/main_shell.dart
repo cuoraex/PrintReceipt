@@ -40,6 +40,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _wasPaused = true;
+      widget.controller.onAppPaused();
     } else if (state == AppLifecycleState.resumed && _wasPaused) {
       _wasPaused = false;
       widget.controller.onAppResumed();

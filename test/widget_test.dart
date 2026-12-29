@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:print_receipt/controllers/app_controller.dart';
 import 'package:print_receipt/main.dart';
 import 'package:print_receipt/models/receipt_record.dart';
@@ -37,7 +36,6 @@ class _InMemoryStorage extends LocalStorageService {
 
 void main() {
   testWidgets('PrintReceipt home screen renders core actions and nav bar', (tester) async {
-    GoogleFonts.config.allowRuntimeFetching = false;
     final controller = AppController(storage: _InMemoryStorage());
     await controller.init();
 

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controllers/app_controller.dart';
@@ -11,7 +10,6 @@ import 'theme/material3_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = false;
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
   ]);

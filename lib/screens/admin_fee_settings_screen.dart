@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/app_controller.dart';
@@ -19,6 +21,7 @@ class _AdminFeeSettingsScreenState extends State<AdminFeeSettingsScreen> {
   late final TextEditingController _feeTransferCtrl;
   late final TextEditingController _feeTokenCtrl;
   late final TextEditingController _feeBillCtrl;
+  Timer? _autoSaveDebounce;
 
   @override
   void initState() {
@@ -39,27 +42,48 @@ class _AdminFeeSettingsScreenState extends State<AdminFeeSettingsScreen> {
           ? ReceiptFormatter.formatDigits(s.defaultBillFee)
           : '',
     );
+
+    for (final ctrl in [_feeTransferCtrl, _feeTokenCtrl, _feeBillCtrl]) {
+      ctrl.addListener(_scheduleAutoSave);
+    }
   }
 
   @override
   void dispose() {
+    final hadPending = _autoSaveDebounce?.isActive ?? false;
+    _autoSaveDebounce?.cancel();
+    if (hadPending) {
+      unawaited(_persistFixedFees());
+    }
     _feeTransferCtrl.dispose();
     _feeTokenCtrl.dispose();
     _feeBillCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _saveFixedFees() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final next = widget.controller.settings.copyWith(
-      defaultTransferFee: ReceiptFormatter.parseDigits(_feeTransferCtrl.text),
-      defaultTokenFee: ReceiptFormatter.parseDigits(_feeTokenCtrl.text),
-      defaultBillFee: ReceiptFormatter.parseDigits(_feeBillCtrl.text),
-    );
-    await widget.controller.updateSettings(next);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Biaya admin tetap disimpan.')),
+  void _scheduleAutoSave() {
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_persistFixedFees());
+    });
+  }
+
+  Future<void> _persistFixedFees() async {
+    final s = widget.controller.settings;
+    final nextTransfer = ReceiptFormatter.parseDigits(_feeTransferCtrl.text);
+    final nextToken = ReceiptFormatter.parseDigits(_feeTokenCtrl.text);
+    final nextBill = ReceiptFormatter.parseDigits(_feeBillCtrl.text);
+    if (nextTransfer == s.defaultTransferFee &&
+        nextToken == s.defaultTokenFee &&
+        nextBill == s.defaultBillFee) {
+      return;
+    }
+    await widget.controller.updateSettings(
+      s.copyWith(
+        defaultTransferFee: nextTransfer,
+        defaultTokenFee: nextToken,
+        defaultBillFee: nextBill,
+      ),
     );
   }
 
@@ -276,14 +300,6 @@ class _AdminFeeSettingsScreenState extends State<AdminFeeSettingsScreen> {
                                     ),
                                   ],
                                 ),
-                              ),
-                              const SizedBox(height: 14),
-                              M3FilledButton(
-                                label: 'Simpan Admin Tetap',
-                                icon: Icons.check_rounded,
-                                color: AppColors.lime,
-                                foregroundColor: AppColors.onLime,
-                                onPressed: _saveFixedFees,
                               ),
                             ] else ...[
                               M3Card(
