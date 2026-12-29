@@ -7,74 +7,58 @@
 
 - Donasi via Tako: <https://tako.id/Cuoraex>
 
-**PrintReceipt** adalah aplikasi cetak struk thermal Bluetooth **100% offline** yang dibuat khusus untuk **usaha konter** dan **Toko UMKM** di Indonesia.
+**PrintReceipt** adalah aplikasi cetak struk untuk printer thermal Bluetooth yang **100% bisa dipakai tanpa internet**, dibuat khusus untuk **konter pulsa, agen transfer/PPOB, warung, dan UMKM** di Indonesia.
 
-> **Status: Beta** — Aplikasi ini masih dalam tahap pengembangan dan masih memerlukan banyak perbaikan. Jika kamu menemukan bug atau kendala saat pemakaian, silakan laporkan lewat [GitHub Issues](https://github.com/cuoraex/PrintReceipt/issues) — laporanmu sangat membantu!
+> **Status: Beta** — Aplikasi ini masih dalam tahap pengembangan dan terus diperbaiki. Kalau nemu error atau ada kendala saat dipakai, boleh banget lapor lewat [GitHub Issues](https://github.com/cuoraex/PrintReceipt/issues) — laporanmu sangat membantu!
 
-*Hanya dioptimasi untuk kawasan Indonesia.*
+*Khusus dioptimalkan untuk penggunaan di Indonesia.*
 
 ---
 
 ## Aplikasi Ini Buat Apa?
 
-Cocok buat kamu yang punya konter pulsa, agen PPOB/bank, warung, atau Toko UMKM dan butuh mencetak struk transaksi langsung dari HP **tanpa internet** dan **tanpa ribet**. Cukup hubungkan HP ke printer thermal Bluetooth, isi data transaksi (atau pilih screenshot bukti transaksi dari galeri), lalu langsung cetak.
+Buat kamu yang butuh cetak struk transaksi langsung dari HP dengan cepat, tanpa perlu kuota internet, tanpa login, dan tanpa ribet. Tinggal hubungkan HP ke printer Bluetooth, pilih screenshot bukti transaksi dari galeri (atau ketik manual), lalu langsung cetak.
 
 ---
 
-## Kebutuhan Perangkat
+## Syarat HP & Printer
 
-- **OS:** Android 5.0+ (API 21, disarankan Android 8.0 ke atas)
-- **RAM:** Minimal 2 GB (disarankan 3 GB+)
-- **Penyimpanan:** ±200 MB ruang kosong (ukuran APK ~86 MB, sudah termasuk OCR & font offline)
-- **Hardware:** Bluetooth (untuk cetak ke printer thermal ESC/POS **58mm** / **80mm**)
-- **Koneksi:** 100% offline, tidak membutuhkan internet
-- **Izin:** Hanya **Bluetooth** (tanpa lokasi, tanpa kamera, tanpa akses galeri penuh)
+- **HP Android:** Minimal Android 5.0 (lebih nyaman di Android 8.0 ke atas)
+- **RAM:** Minimal 2 GB (disarankan 3 GB ke atas)
+- **Memori Kosong:** Sekitar 200 MB
+- **Printer:** Printer thermal Bluetooth ukuran kertas **58mm** atau **80mm**
+- **Internet:** Tidak perlu internet sama sekali (100% offline)
+- **Izin Aplikasi:** Cuma butuh izin **Bluetooth** (aman, tanpa minta lokasi atau kamera)
 
 ---
 
 ## Fitur Utama
 
-- **Cetak Struk Thermal Bluetooth**  
-  Mendukung printer ESC/POS ukuran kertas **58mm** dan **80mm**. Bisa otomatis terhubung kembali ke printer terakhir yang dipakai.
-- **4 Jenis Struk Transaksi**
-  - **Bukti Transfer** (bank, VA, virtual card, QRIS & e-wallet)
-  - **Struk Penjualan** (bisa tambah banyak barang sekaligus)
-  - **Token Listrik PLN** (nomor token 20 digit + info kWh)
-  - **Tagihan** (PLN Pascabayar, PDAM, BPJS, internet, dan lainnya — lengkap dengan IDPEL & BL/TH)
-- **Baca Screenshot Otomatis (OCR Offline)**  
-  Pilih screenshot bukti transaksi dari galeri, aplikasi akan otomatis membaca teks dan mengisi form struk secara offline (mendukung ShopeePay, DANA, GoPay, myBCA, Blu, BRImo, BNI Mobile, BJB Mobile, Flip, dll.).
-- **Biaya Admin Tetap & Dinamis**  
-  Bisa disembunyikan, pakai tarif tetap per jenis transaksi, atau tarif dinamis otomatis sesuai rentang nominal.
-- **ID Transaksi Unik & SN**  
-  Setiap struk dilengkapi nomor **SN / Referensi** dari bukti transaksi serta **ID unik** buatan aplikasi agar mudah dicari kembali.
+- **Cetak Langsung ke Printer Bluetooth**  
+  Mendukung kertas **58mm** dan **80mm**, serta otomatis menyambung kembali ke printer terakhir yang dipakai.
+- **4 Jenis Struk**
+  - **Bukti Transfer** (bank, virtual account, QRIS, dan e-wallet)
+  - **Struk Penjualan** (bisa masukkan banyak barang sekaligus)
+  - **Token Listrik PLN** (lengkap dengan nomor token 20 digit & kWh)
+  - **Tagihan** (PLN, PDAM, BPJS, internet, dll., lengkap dengan ID Pelanggan & bulan tagihan)
+- **Isi Otomatis dari Screenshot**  
+  Cukup pilih screenshot bukti transfer atau tagihan dari galeri, datanya langsung terbaca otomatis tanpa perlu ketik ulang (mendukung ShopeePay, DANA, GoPay, myBCA, Blu, BRImo, BNI Mobile, BJB Mobile, Flip, dan lainnya).
+- **Atur Biaya Admin Otomatis**  
+  Bisa pakai biaya admin tetap, otomatis menyesuaikan nominal transaksi, atau disembunyikan dari struk.
 - **Daftar Produk**  
-  Simpan nama barang dan harga supaya bikin struk penjualan jadi lebih cepat.
-- **Riwayat Transaksi**  
-  Semua struk tersimpan rapi di HP, lengkap dengan fitur pencarian (nama, bank, SN, ID) dan filter per jenis transaksi.
-- **Laporan Pendapatan**  
-  Pantau total transaksi dan biaya admin secara **harian, mingguan, maupun bulanan**.
-- **Atur Tampilan & Struk Sesuka Hati**
-  - Mode **Terang**, **Gelap**, atau ikut **Sistem**
-  - **6 pilihan warna aksen** (default **Sage Mint**)
-  - Pasang **logo toko**, atur nama, alamat, nomor HP, ukuran nama toko, dan catatan di bawah struk
-- **100% Offline & Hemat Kuota**  
-  Semua data tersimpan lokal di perangkat (SQLite). Tidak perlu login, tidak perlu akun, dan tidak butuh koneksi internet.
+  Simpan daftar barang dan harganya supaya cetak struk jualan jauh lebih cepat.
+- **Riwayat & Laporan Pendapatan**  
+  Semua struk tersimpan rapi di HP, gampang dicari ulang (pakai nama, bank, SN, atau ID struk), dan ada rekap pendapatan **harian, mingguan, serta bulanan**.
+- **Atur Tampilan Struk & Aplikasi**  
+  Bisa pasang **logo toko**, nama, alamat, nomor HP, catatan di bawah struk, pilih mode **Terang / Gelap**, dan ganti warna tema aplikasi.
+- **Tanpa Internet & Tanpa Akun**  
+  Semua data tersimpan aman di HP kamu sendiri. Tidak perlu daftar akun dan tidak butuh koneksi internet.
 
 ---
 
-## Cara Unduh & Pakai
+## Cara Download & Pakai
 
 1. Buka halaman [Rilis Terbaru](https://github.com/cuoraex/PrintReceipt/releases).
-2. Unduh file APK versi terbaru dan pasang di HP Android kamu.
-3. Pairing printer thermal Bluetooth lewat setelan HP terlebih dahulu.
-4. Buka **PrintReceipt**, masuk ke menu **Printer**, hubungkan printer, dan langsung mulai cetak struk.
-
----
-
-## Teknologi yang Dipakai
-
-- **Flutter** & **Dart** (tampilan Material 3)
-- **SQLite** (`sqflite`) untuk penyimpanan offline di HP
-- **Bluetooth ESC/POS** (`print_bluetooth_thermal`) untuk cetak struk
-- **Google ML Kit** untuk baca teks screenshot secara offline (OCR)
-- **Image Picker & Image** untuk ambil dan olah gambar/logo toko
+2. Download file APK versi terbaru lalu install di HP Android kamu.
+3. Sambungkan (pair) printer thermal ke HP lewat pengaturan Bluetooth HP.
+4. Buka **PrintReceipt**, masuk ke menu **Printer**, pilih printer kamu, lalu siap cetak struk!

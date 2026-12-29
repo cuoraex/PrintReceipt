@@ -136,7 +136,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Called when app returns to foreground (e.g. after turning Bluetooth back on).
+  /// Called when app returns from background (paused -> resumed).
   Future<void> onAppResumed() async {
     if (_suppressResumeReconnect) return;
     if (_isReconnecting || _connectedPrinter == null) return;
@@ -151,19 +151,10 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    final actuallyConnected = await _bluetooth.isConnected();
-    if (actuallyConnected) {
-      if (!_isPrinterConnected) {
-        _isPrinterConnected = true;
-        notifyListeners();
-      }
-      return;
-    }
-
-    if (_isPrinterConnected) {
-      _isPrinterConnected = false;
-      notifyListeners();
-    }
+    // If already connected and Bluetooth is still ON, do NOT probe the
+    // RFCOMM socket or reconnect—some thermal printers nudge/feed paper
+    // a few mm whenever the socket is probed or reconnected.
+    if (_isPrinterConnected) return;
 
     if (_autoReconnectEnabled) {
       await reconnectSavedPrinter(forceFreshConnect: true);
