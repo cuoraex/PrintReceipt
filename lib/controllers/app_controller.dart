@@ -21,8 +21,50 @@ class AppController extends ChangeNotifier {
       if (call.method == 'onBluetoothStateChanged') {
         final enabled = call.arguments == true;
         await _onBluetoothStateChanged(enabled);
+      } else if (call.method == 'onDeviceDisconnected') {
+        final mac = call.arguments as String?;
+        if (mac != null && mac.isNotEmpty) {
+          await _onDeviceDisconnected(mac);
+        }
       }
     });
+  }
+
+  bool _isReconnectLoopRunning = false;
+
+  Future<void> _onDeviceDisconnected(String mac) async {
+    final saved = _connectedPrinter;
+    if (saved == null) return;
+    if (saved.address.toUpperCase() != mac.toUpperCase()) return;
+
+    // Immediately mark printer disconnected and clean up dead RFCOMM socket.
+    _isPrinterConnected = false;
+    notifyListeners();
+    unawaited(_bluetooth.disconnect());
+
+    // If disconnection was unintentional (user didn't press Putuskan/Lupakan),
+    // automatically keep retrying with gentle backoff until printer turns back on.
+    if (_autoReconnectEnabled) {
+      unawaited(_startAutoReconnectLoop());
+    }
+  }
+
+  Future<void> _startAutoReconnectLoop() async {
+    if (_isReconnectLoopRunning) return;
+    _isReconnectLoopRunning = true;
+    try {
+      for (final delayMs in const [2000, 3000, 5000, 8000, 12000, 15000]) {
+        await Future<void>.delayed(Duration(milliseconds: delayMs));
+        if (!_autoReconnectEnabled || _connectedPrinter == null) return;
+        if (_isPrinterConnected) return;
+        final btOn = await _bluetooth.isBluetoothEnabled();
+        if (!btOn) return;
+        final ok = await reconnectSavedPrinter(forceFreshConnect: true);
+        if (ok) return;
+      }
+    } finally {
+      _isReconnectLoopRunning = false;
+    }
   }
 
   Future<void> _onBluetoothStateChanged(bool enabled) async {
@@ -34,20 +76,12 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    // Bluetooth turned back ON — try up to 3 times to re-establish a fresh
+    // Bluetooth turned back ON — start gentle retry loop to establish a fresh
     // socket with the saved printer as Android's BT stack finishes waking up.
-    if (!_autoReconnectEnabled || _connectedPrinter == null || _isReconnecting) {
+    if (!_autoReconnectEnabled || _connectedPrinter == null) {
       return;
     }
-    for (final delayMs in const [1200, 1800, 2500]) {
-      await Future<void>.delayed(Duration(milliseconds: delayMs));
-      if (!_autoReconnectEnabled || _connectedPrinter == null) return;
-      if (_isPrinterConnected) return;
-      final ok = await reconnectSavedPrinter(forceFreshConnect: true);
-      if (ok) return;
-      final stillOn = await _bluetooth.isBluetoothEnabled();
-      if (!stillOn) return;
-    }
+    unawaited(_startAutoReconnectLoop());
   }
 
   final LocalStorageService _storage;
@@ -224,6 +258,47 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     await _storage.insertReceipt(record);
     _scheduleAutoBackup();
+  }
+
+  /// Deducts sold quantities from matching products in inventory when a new
+  /// [ReceiptType.penjualan] receipt is saved. Only call once per new receipt
+  /// to avoid double-deducting on edits/reprints.
+  Future<void> deductStockForReceipt(ReceiptRecord record) async {
+    if (record.type != ReceiptType.penjualan || record.items.isEmpty) return;
+    final updated = <ProductItem>[];
+    for (final item in record.items) {
+      final needle = item.name.trim().toLowerCase();
+      if (needle.isEmpty || item.qty <= 0) continue;
+      final idx = _products.indexWhere(
+        (p) => p.name.trim().toLowerCase() == needle,
+      );
+      if (idx < 0) continue;
+      final current = _products[idx];
+      final nextQty = (current.qty - item.qty).clamp(0, 999999999);
+      if (nextQty == current.qty) continue;
+      final next = current.copyWith(qty: nextQty);
+      _products[idx] = next;
+      updated.add(next);
+    }
+    if (updated.isEmpty) return;
+    notifyListeners();
+    for (final p in updated) {
+      await _storage.upsertProduct(p);
+    }
+    _scheduleAutoBackup();
+  }
+
+  /// Returns an existing receipt matching the same bank/e-wallet SN or
+  /// reference number (`externalRef`), or `null` if none exists.
+  ReceiptRecord? findDuplicateByExternalRef(String externalRef) {
+    final needle = externalRef.trim().toUpperCase();
+    if (needle.length < 6) return null;
+    for (final r in _receipts) {
+      if (r.externalRef.trim().toUpperCase() == needle) {
+        return r;
+      }
+    }
+    return null;
   }
 
   Future<void> deleteReceipt(String id) async {

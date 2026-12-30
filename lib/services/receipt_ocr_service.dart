@@ -71,6 +71,7 @@ enum OcrSourceApp {
   bniMobile('BNI Mobile'),
   bjbMobile('BJB Mobile'),
   livinMandiri('Livin\' by Mandiri'),
+  ovo('OVO'),
   flip('Flip'),
   mitraBukalapak('Mitra Bukalapak'),
   unknown('Umum');
@@ -88,9 +89,12 @@ class ParsedReceiptData {
     this.accountNumber = '',
     this.amount = 0,
     this.referenceNumber = '',
+    this.referenceLabel = 'SN',
     this.tokenCode = '',
     this.kwhInfo = '',
+    this.idpel = '',
     this.notes = '',
+    this.transactionDate,
   });
 
   final String rawText;
@@ -100,9 +104,32 @@ class ParsedReceiptData {
   final String accountNumber;
   final int amount;
   final String referenceNumber;
+  final String referenceLabel;
   final String tokenCode;
   final String kwhInfo;
+  final String idpel;
   final String notes;
+  final DateTime? transactionDate;
+
+  ParsedReceiptData copyWith({
+    DateTime? transactionDate,
+    String? referenceNumber,
+    String? referenceLabel,
+  }) => ParsedReceiptData(
+    rawText: rawText,
+    sourceApp: sourceApp,
+    provider: provider,
+    customerName: customerName,
+    accountNumber: accountNumber,
+    amount: amount,
+    referenceNumber: referenceNumber ?? this.referenceNumber,
+    referenceLabel: referenceLabel ?? this.referenceLabel,
+    tokenCode: tokenCode,
+    kwhInfo: kwhInfo,
+    idpel: idpel,
+    notes: notes,
+    transactionDate: transactionDate ?? this.transactionDate,
+  );
 }
 
 /// 100% offline OCR service powered by Google ML Kit Text Recognition.
@@ -200,13 +227,64 @@ class ReceiptOcrService {
     return picked?.path;
   }
 
+  /// Stores the last 30 offline OCR scan logs in memory (zero extra storage
+  /// permissions needed) so users can export a `.txt` log file from Settings
+  /// when reporting misread bank/e-wallet screenshots.
+  static final List<String> _recentScanLogs = [];
+
+  static int get scanLogCount => _recentScanLogs.length;
+
+  static void clearScanLogs() => _recentScanLogs.clear();
+
+  static String exportScanLogsText() {
+    if (_recentScanLogs.isEmpty) {
+      return 'Belum ada log scan OCR yang tercatat di sesi ini.\n'
+          'Silakan scan screenshot bukti transaksi terlebih dahulu, lalu simpan log lagi.';
+    }
+    final header = StringBuffer()
+      ..writeln('PrintReceipt - Log Pembacaan OCR (v1.1)')
+      ..writeln('Diekspor: ${DateTime.now().toIso8601String()}')
+      ..writeln('Total Log: ${_recentScanLogs.length}')
+      ..writeln('========================================')
+      ..writeln();
+    return '$header${_recentScanLogs.reversed.join('\n\n----------------------------------------\n\n')}';
+  }
+
+  static void _recordScanLog(ReceiptType type, ParsedReceiptData parsed) {
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    final entry = StringBuffer()
+      ..writeln('Waktu     : $stamp')
+      ..writeln('Jenis     : ${type.label}')
+      ..writeln('SumberApp : ${parsed.sourceApp.label}')
+      ..writeln('BANK/LAY  : ${parsed.provider}')
+      ..writeln('NAMA      : ${parsed.customerName}')
+      ..writeln('TUJUAN/ID : ${parsed.accountNumber}')
+      ..writeln('NOMINAL   : ${parsed.amount}')
+      ..writeln('SN/REF    : ${parsed.referenceNumber}')
+      ..writeln('TOKEN     : ${parsed.tokenCode}')
+      ..writeln('PERIODE   : ${parsed.kwhInfo}')
+      ..writeln('=== OCR RAW LINES ===')
+      ..writeln(parsed.rawText)
+      ..write('=====================');
+
+    _recentScanLogs.add(entry.toString());
+    if (_recentScanLogs.length > 30) {
+      _recentScanLogs.removeAt(0);
+    }
+  }
+
   /// Runs offline OCR on an already-selected image file path.
   Future<ParsedReceiptData> parseImageFile(
     String path,
     ReceiptType type,
   ) async {
     final combinedText = await _recognizeTextFromFile(path);
-    return parseText(combinedText, type);
+    final parsed = parseText(combinedText, type);
+    _recordScanLog(type, parsed);
+    return parsed;
   }
 
   Future<String> _recognizeTextFromFile(String path) async {
@@ -219,9 +297,6 @@ class ReceiptOcrService {
       final orderedLines = _reconstructRows(recognized);
       final combinedText =
           orderedLines.isNotEmpty ? orderedLines.join('\n') : recognized.text;
-      if (kDebugMode) {
-        debugPrint('=== OCR RAW LINES ===\n$combinedText\n=====================');
-      }
       return combinedText;
     } finally {
       if (preprocessedPath != null) {
@@ -374,6 +449,11 @@ class ReceiptOcrService {
         lower.contains('id transaksi gojek')) {
       return OcrSourceApp.goPay;
     }
+    if (lower.contains('ovo cash terpakai') ||
+        lower.contains('visionet internasional') ||
+        lower.contains('no. seri faktur')) {
+      return OcrSourceApp.ovo;
+    }
     if (lower.contains('dana id') ||
         lower.contains('dana balance') ||
         lower.contains('smartpay') ||
@@ -394,7 +474,7 @@ class ReceiptOcrService {
         .toList();
     final sourceApp = detectSourceApp(rawText);
 
-    return switch (sourceApp) {
+    final parsed = switch (sourceApp) {
       OcrSourceApp.bniMobile => _parseBniMobile(lines, rawText, type),
       OcrSourceApp.flip => _parseFlip(lines, rawText, type),
       OcrSourceApp.bjbMobile => _parseBjbMobile(lines, rawText, type),
@@ -403,6 +483,7 @@ class ReceiptOcrService {
       OcrSourceApp.bcaMobile => _parseBcaMobile(lines, rawText, type),
       OcrSourceApp.brimo => _parseBrimo(lines, rawText, type),
       OcrSourceApp.livinMandiri => _parseLivinMandiri(lines, rawText, type),
+      OcrSourceApp.ovo => _parseOvo(lines, rawText, type),
       OcrSourceApp.mitraBukalapak => _parseMitraBukalapak(lines, rawText, type),
       OcrSourceApp.shopeePay ||
       OcrSourceApp.goPay ||
@@ -410,6 +491,176 @@ class ReceiptOcrService {
       OcrSourceApp.unknown =>
         _parseGeneric(lines, rawText, type, sourceApp),
     };
+    final txDate = _extractTransactionDate(lines, rawText);
+    final refPair = _extractReferenceWithLabel(lines);
+    final useExtractedRef = refPair.$1.isNotEmpty;
+    return parsed.copyWith(
+      transactionDate: txDate,
+      referenceNumber: useExtractedRef ? refPair.$1 : parsed.referenceNumber,
+      referenceLabel: useExtractedRef
+          ? refPair.$2
+          : (parsed.referenceNumber.isNotEmpty ? 'No Ref' : 'SN'),
+    );
+  }
+
+  static int? _parseMonthName(String raw) {
+    final m = raw.toLowerCase();
+    if (m.startsWith('jan')) return 1;
+    if (m.startsWith('feb')) return 2;
+    if (m.startsWith('mar')) return 3;
+    if (m.startsWith('apr')) return 4;
+    if (m.startsWith('mei') || m.startsWith('may')) return 5;
+    if (m.startsWith('jun')) return 6;
+    if (m.startsWith('jul')) return 7;
+    if (m.startsWith('agu') || m.startsWith('agt') || m.startsWith('aug')) {
+      return 8;
+    }
+    if (m.startsWith('sep')) return 9;
+    if (m.startsWith('okt') || m.startsWith('oct')) return 10;
+    if (m.startsWith('nov')) return 11;
+    if (m.startsWith('des') || m.startsWith('dec')) return 12;
+    return null;
+  }
+
+  static (int, int, int)? _parseTimeParts(String raw) {
+    final cleaned = raw.replaceAllMapped(
+      RegExp(r'[Oo](?=\d)'),
+      (_) => '0',
+    );
+    final m = RegExp(r'\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b').firstMatch(cleaned);
+    if (m == null) return null;
+    final h = int.tryParse(m.group(1)!) ?? -1;
+    final min = int.tryParse(m.group(2)!) ?? -1;
+    final sec = m.group(3) != null ? (int.tryParse(m.group(3)!) ?? 0) : 0;
+    if (h < 0 || h > 23 || min < 0 || min > 59 || sec < 0 || sec > 59) {
+      return null;
+    }
+    return (h, min, sec);
+  }
+
+  static DateTime? _safeDate(
+    int year,
+    int month,
+    int day, [
+    int hour = 0,
+    int minute = 0,
+    int second = 0,
+  ]) {
+    if (year < 2015 || year > 2035) return null;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    final dt = DateTime(year, month, day, hour, minute, second);
+    if (dt.month != month || dt.day != day) return null;
+    return dt;
+  }
+
+  /// Extracts transaction date & time from common Indonesian & English receipt
+  /// formats across banks/e-wallets. Returns `null` if not confidently found.
+  DateTime? _extractTransactionDate(List<String> lines, String rawText) {
+    // 1. ISO style: "2021-01-16 08:34:48 WIB" (BRImo)
+    final isoMatch = RegExp(
+      r'\b(20\d{2})-(\d{2})-(\d{2})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?',
+    ).firstMatch(rawText);
+    if (isoMatch != null) {
+      final y = int.parse(isoMatch.group(1)!);
+      final mo = int.parse(isoMatch.group(2)!);
+      final d = int.parse(isoMatch.group(3)!);
+      final t = isoMatch.group(4) != null
+          ? _parseTimeParts(isoMatch.group(4)!)
+          : null;
+      final dt = _safeDate(y, mo, d, t?.$1 ?? 0, t?.$2 ?? 0, t?.$3 ?? 0);
+      if (dt != null) return dt;
+    }
+
+    // 2. Named month with optional inline time on same line:
+    //    "29 Des 2026, 09:27", "22 Des 2026 | O8:58:45 WIB", "18 Dec 2026 • 16:22",
+    //    "01 August 2024 10:39:15 WIB"
+    final namedMonthRegex = RegExp(
+      r'\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})(?:[,|•\-\s]+([Oo\d]{1,2}:\d{2}(?::\d{2})?))?',
+      caseSensitive: false,
+    );
+    int? foundYear;
+    int? foundMonth;
+    int? foundDay;
+    (int, int, int)? foundTime;
+
+    for (final line in lines) {
+      final m = namedMonthRegex.firstMatch(line);
+      if (m != null) {
+        final mo = _parseMonthName(m.group(2)!);
+        final d = int.tryParse(m.group(1)!);
+        final y = int.tryParse(m.group(3)!);
+        if (mo != null && d != null && y != null) {
+          foundYear = y;
+          foundMonth = mo;
+          foundDay = d;
+          if (m.group(4) != null) {
+            foundTime = _parseTimeParts(m.group(4)!);
+          }
+          break;
+        }
+      }
+    }
+
+    // 3. Numeric DD-MM-YYYY / DD/MM/YYYY (e.g. BNI "Tanggal Transaksi 01-03-2025")
+    if (foundYear == null) {
+      final dmyMatch = RegExp(
+        r'\b(\d{2})[\/\-](\d{2})[\/\-](20\d{2})\b',
+      ).firstMatch(rawText);
+      if (dmyMatch != null) {
+        foundDay = int.tryParse(dmyMatch.group(1)!);
+        foundMonth = int.tryParse(dmyMatch.group(2)!);
+        foundYear = int.tryParse(dmyMatch.group(3)!);
+      }
+    }
+
+    // 4. Short BCA mobile format: "07/02 11:15:44"
+    if (foundYear == null) {
+      final shortMatch = RegExp(
+        r'\b(\d{2})\/(\d{2})\s+(\d{1,2}:\d{2}(?::\d{2})?)\b',
+      ).firstMatch(rawText);
+      if (shortMatch != null) {
+        foundDay = int.tryParse(shortMatch.group(1)!);
+        foundMonth = int.tryParse(shortMatch.group(2)!);
+        foundYear = DateTime.now().year;
+        foundTime = _parseTimeParts(shortMatch.group(3)!);
+      }
+    }
+
+    if (foundYear == null || foundMonth == null || foundDay == null) {
+      return null;
+    }
+
+    // If date didn't include inline time, look for labeled "Waktu ..." or "HH:MM WIB".
+    if (foundTime == null) {
+      for (final line in lines) {
+        if (RegExp(r'\b(?:waktu|jam|pukul)\b', caseSensitive: false)
+            .hasMatch(line)) {
+          final t = _parseTimeParts(line);
+          if (t != null) {
+            foundTime = t;
+            break;
+          }
+        }
+      }
+    }
+    if (foundTime == null) {
+      final wibMatch = RegExp(
+        r'\b([Oo\d]{1,2}:\d{2}(?::\d{2})?)\s*(?:WIB|WITA|WIT)\b',
+        caseSensitive: false,
+      ).firstMatch(rawText);
+      if (wibMatch != null) {
+        foundTime = _parseTimeParts(wibMatch.group(1)!);
+      }
+    }
+
+    return _safeDate(
+      foundYear,
+      foundMonth,
+      foundDay,
+      foundTime?.$1 ?? 0,
+      foundTime?.$2 ?? 0,
+      foundTime?.$3 ?? 0,
+    );
   }
 
   String _normalizeAccountToken(String raw) => raw
@@ -713,6 +964,54 @@ class ReceiptOcrService {
     );
   }
 
+  ParsedReceiptData _parseOvo(
+    List<String> lines,
+    String rawText,
+    ReceiptType type,
+  ) {
+    final fallback = _parseGeneric(lines, rawText, type, OcrSourceApp.ovo);
+    String name = '';
+    for (int i = 0; i < lines.length; i++) {
+      if (RegExp(r'^nominal\s*transfer\b', caseSensitive: false)
+              .hasMatch(lines[i]) &&
+          i > 0) {
+        final prev = _cleanName(lines[i - 1]);
+        if (prev.length >= 2 &&
+            prev.toUpperCase() != 'OVO' &&
+            !_looksLikeNumberOnly(prev) &&
+            !RegExp(r'^(?:transaksi|rp|idr|pesan|detail|no\.?\s*ref)',
+                    caseSensitive: false)
+                .hasMatch(prev)) {
+          name = prev;
+          break;
+        }
+      }
+    }
+    String ref = '';
+    for (int i = 0; i < lines.length; i++) {
+      if (RegExp(r'^no\.?\s*seri\s*faktur\s*:?\s*$', caseSensitive: false)
+              .hasMatch(lines[i]) &&
+          i + 1 < lines.length) {
+        final cand = lines[i + 1].trim();
+        if (cand.length >= 8 && RegExp(r'\d').hasMatch(cand)) {
+          ref = cand;
+          break;
+        }
+      }
+    }
+    return ParsedReceiptData(
+      rawText: rawText,
+      sourceApp: OcrSourceApp.ovo,
+      provider: 'OVO',
+      customerName: name.isNotEmpty ? name : fallback.customerName,
+      accountNumber: fallback.accountNumber,
+      amount: fallback.amount,
+      referenceNumber: ref.isNotEmpty ? ref : fallback.referenceNumber,
+      tokenCode: fallback.tokenCode,
+      kwhInfo: fallback.kwhInfo,
+    );
+  }
+
   ParsedReceiptData _parseMitraBukalapak(
     List<String> lines,
     String rawText,
@@ -757,7 +1056,11 @@ class ReceiptOcrService {
     final amount = _extractAmount(lines, rawText);
     final reference = _extractReference(lines);
     final customerName = _extractCustomerName(lines, destLines);
-    final accountNumber = _extractAccountNumber(lines, destLines, type);
+    final accountNumber = type == ReceiptType.tokenListrik
+        ? _extractMeterOrAccountNumber(lines, destLines, type)
+        : _extractAccountNumber(lines, destLines, type);
+    final idpel =
+        type == ReceiptType.tokenListrik ? _extractIdpel(lines) : '';
     final tokenCode =
         type == ReceiptType.tokenListrik ? _extractTokenCode(rawText) : '';
     final kwhInfo = type == ReceiptType.tokenListrik
@@ -774,6 +1077,7 @@ class ReceiptOcrService {
       referenceNumber: reference,
       tokenCode: tokenCode,
       kwhInfo: kwhInfo,
+      idpel: idpel,
     );
   }
 
@@ -1048,7 +1352,16 @@ class ReceiptOcrService {
     return ReceiptFormatter.parseDigits(cleaned);
   }
 
-  String _extractReference(List<String> lines) {
+  String _extractReference(List<String> lines) =>
+      _extractReferenceWithLabel(lines).$1;
+
+  /// Extracts reference/SN with its matching receipt label:
+  /// 1. PRIORITY 1 -> `No Ref` (`No. Referensi`, `Nomor Referensi`, `No. Ref`,
+  ///    `No. Ref blu`, `ID #FT...`, `ID Referensi`, `No. Pesanan`, `No. Seri Faktur`).
+  /// 2. PRIORITY 2 -> `SN` (`Order SN`, `Transaksi SN`, `External Serial Number`,
+  ///    `Serial Number`, `SN`).
+  /// 3. PRIORITY 3 -> `No Ref` (`RRN`, `Journal`, `ID Transaksi`, `Transaction ID`, etc.).
+  (String, String) _extractReferenceWithLabel(List<String> lines) {
     String cleanRef(String raw) => raw
         .replaceAll(RegExp(r'\s*SALIN\s*$', caseSensitive: false), '')
         .replaceAll(RegExp(r'\.+$'), '')
@@ -1106,51 +1419,15 @@ class ReceiptOcrService {
       return true;
     }
 
-    // 1. Prioritize SN (`Order SN`, `Transaksi SN`, `External Serial Number`,
-    //    `Serial Number`) — including 2-to-3 line wrapped alphanumeric codes.
-    final snPattern = RegExp(
-      r'(?:order\s*sn|transaksi\s*sn|external\s*serial\s*number|serial\s*number|\bsn\b)\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
-      caseSensitive: false,
-    );
-    for (int i = 0; i < lines.length; i++) {
-      final match = snPattern.firstMatch(lines[i]);
-      if (match != null) {
-        final base = cleanRef(match.group(1) ?? '');
-        // Stitch wrapped line 2 BEFORE validating digits, since line 1 of some
-        // ShopeePay SNs (e.g. "UWSYZOJKTUUTZWUOYJ") is pure letters while
-        // line 2 ("2MZGDFS15ZY") contains digits.
-        final stitched = stitchContinuation(base, i + 1);
-        if (isValidRefToken(stitched)) return stitched;
-      }
-      if (RegExp(
-            r'^(order\s*sn|transaksi\s*sn|external\s*serial\s*number|serial\s*number|sn)$',
-            caseSensitive: false,
-          ).hasMatch(lines[i])) {
-        // On ShopeePay Share images, "Order SN" sits vertically centered
-        // between Part 1 (line i - 1) and Part 2 (line i + 1)!
-        final parts = <String>[];
-        if (i > 0) {
-          final prev = cleanRef(lines[i - 1].replaceAll(RegExp(r'\s+'), ''));
-          if (isValidRefToken(prev)) parts.add(prev);
-        }
-        if (i + 1 < lines.length) {
-          final next = cleanRef(lines[i + 1].replaceAll(RegExp(r'\s+'), ''));
-          if (isValidRefToken(next)) parts.add(next);
-        }
-        if (parts.isNotEmpty) {
-          return stitchContinuation(parts.join(), i + 2);
-        }
-      }
-    }
-
-    // 2. Fallback: `ID #FT...` (Flip), `No. Ref blu`, `No. Referensi`, etc.
+    // 1. PRIORITY 1 -> `No Ref`: Flip `ID #FT...`, Blu `No. Ref blu`,
+    //    `No. Referensi`, `Nomor Referensi`, `No. Ref`, `ID Referensi`, `No. Pesanan`.
     final flipIdMatch = RegExp(
       r'\bID\s*#\s*([A-Z0-9]{6,24})\b',
       caseSensitive: false,
     ).firstMatch(lines.join('\n'));
     if (flipIdMatch != null) {
       final candidate = cleanRef(flipIdMatch.group(1)!);
-      if (isValidRefToken(candidate)) return candidate;
+      if (isValidRefToken(candidate)) return (candidate, 'No Ref');
     }
 
     final refBluMatch = RegExp(
@@ -1159,11 +1436,18 @@ class ReceiptOcrService {
     ).firstMatch(lines.join('\n'));
     if (refBluMatch != null) {
       final compact = refBluMatch.group(1)!.replaceAll(RegExp(r'\s+'), '');
-      if (isValidRefToken(compact)) return compact;
+      if (isValidRefToken(compact)) return (compact, 'No Ref');
     }
 
-    // 2b. Prioritize `No. Referensi` / `Nomor Referensi` ahead of `RRN`
-    //     so myBCA QRIS receipts keep their full reference number.
+    for (int i = 0; i < lines.length; i++) {
+      if (RegExp(r'^no\.?\s*seri\s*faktur\s*:?\s*$', caseSensitive: false)
+              .hasMatch(lines[i]) &&
+          i + 1 < lines.length) {
+        final cand = cleanRef(lines[i + 1]);
+        if (isValidRefToken(cand)) return (cand, 'No Ref');
+      }
+    }
+
     final refPrimaryPattern = RegExp(
       r'(?:no\.?\s*ref(?:erensi)?(?:\s*/\s*journal)?|nomor\s*referensi|id\s*referensi|ref(?:erensi)?\s*id|no\.?\s*pesanan)\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
       caseSensitive: false,
@@ -1173,22 +1457,10 @@ class ReceiptOcrService {
       if (match != null) {
         final base = cleanRef(match.group(1) ?? '');
         final stitched = stitchContinuation(base, i + 1);
-        if (isValidRefToken(stitched)) return stitched;
-      }
-    }
-
-    final refFallbackPattern = RegExp(
-      r'(?:no\.?\s*ref(?:\s*pln|erensi)?(?:\s*/\s*journal)?|id\s*referensi|nomor\s*referensi|ref(?:erensi)?\s*id|partner\s*receipt\s*id|no\.?\s*pesanan|kode\s*ref|journal|rrn(?:\s*qris)?|order\s*id|id\s*transaksi|transaction\s*id|no\.?\s*transaksi|ref)\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
-      caseSensitive: false,
-    );
-    for (int i = 0; i < lines.length; i++) {
-      final match = refFallbackPattern.firstMatch(lines[i]);
-      if (match != null) {
-        final base = cleanRef(match.group(1) ?? '');
-        if (isValidRefToken(base)) return stitchContinuation(base, i + 1);
+        if (isValidRefToken(stitched)) return (stitched, 'No Ref');
       }
       if (RegExp(
-            r'^(no\.?\s*ref(?:erensi)?|nomor\s*referensi|referensi|id\s*transaksi|no\.?\s*transaksi|ref)$',
+            r'^(no\.?\s*ref(?:erensi)?|nomor\s*referensi|referensi)$',
             caseSensitive: false,
           ).hasMatch(lines[i])) {
         final parts = <String>[];
@@ -1205,11 +1477,76 @@ class ReceiptOcrService {
           if (isValidRefToken(next)) parts.add(next);
         }
         if (parts.isNotEmpty) {
-          return stitchContinuation(parts.join(), i + 2);
+          return (stitchContinuation(parts.join(), i + 2), 'No Ref');
         }
       }
     }
-    return '';
+
+    // 2. PRIORITY 2 -> `SN`: only when no Nomor Referensi was found!
+    final snPattern = RegExp(
+      r'(?:order\s*sn|transaksi\s*sn|external\s*serial\s*number|serial\s*number|\bsn\b)\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
+      caseSensitive: false,
+    );
+    for (int i = 0; i < lines.length; i++) {
+      final match = snPattern.firstMatch(lines[i]);
+      if (match != null) {
+        final base = cleanRef(match.group(1) ?? '');
+        final stitched = stitchContinuation(base, i + 1);
+        if (isValidRefToken(stitched)) return (stitched, 'SN');
+      }
+      if (RegExp(
+            r'^(order\s*sn|transaksi\s*sn|external\s*serial\s*number|serial\s*number|sn)$',
+            caseSensitive: false,
+          ).hasMatch(lines[i])) {
+        final parts = <String>[];
+        if (i > 0) {
+          final prev = cleanRef(lines[i - 1].replaceAll(RegExp(r'\s+'), ''));
+          if (isValidRefToken(prev)) parts.add(prev);
+        }
+        if (i + 1 < lines.length) {
+          final next = cleanRef(lines[i + 1].replaceAll(RegExp(r'\s+'), ''));
+          if (isValidRefToken(next)) parts.add(next);
+        }
+        if (parts.isNotEmpty) {
+          return (stitchContinuation(parts.join(), i + 2), 'SN');
+        }
+      }
+    }
+
+    // 3. PRIORITY 3 -> `No Ref`: fallback IDs (`RRN`, `Journal`, `ID Transaksi`, etc.).
+    final refFallbackPattern = RegExp(
+      r'(?:partner\s*receipt\s*id|kode\s*ref|journal|rrn(?:\s*qris)?|order\s*id|id\s*transaksi|transaction\s*id|no\.?\s*transaksi|ref)\s*[:\-]?\s*([A-Za-z0-9\-]{6,48})',
+      caseSensitive: false,
+    );
+    for (int i = 0; i < lines.length; i++) {
+      final match = refFallbackPattern.firstMatch(lines[i]);
+      if (match != null) {
+        final base = cleanRef(match.group(1) ?? '');
+        if (isValidRefToken(base)) return (stitchContinuation(base, i + 1), 'No Ref');
+      }
+      if (RegExp(
+            r'^(id\s*transaksi|no\.?\s*transaksi|ref)$',
+            caseSensitive: false,
+          ).hasMatch(lines[i])) {
+        final parts = <String>[];
+        if (i > 0) {
+          final prev = cleanRef(
+            lines[i - 1]
+                .replaceAll(RegExp(r'^nomor\s+', caseSensitive: false), '')
+                .replaceAll(RegExp(r'\s+'), ''),
+          );
+          if (isValidRefToken(prev)) parts.add(prev);
+        }
+        if (i + 1 < lines.length) {
+          final next = cleanRef(lines[i + 1].replaceAll(RegExp(r'\s+'), ''));
+          if (isValidRefToken(next)) parts.add(next);
+        }
+        if (parts.isNotEmpty) {
+          return (stitchContinuation(parts.join(), i + 2), 'No Ref');
+        }
+      }
+    }
+    return ('', 'SN');
   }
 
   String _cleanName(String raw) {
@@ -1396,6 +1733,46 @@ class ReceiptOcrService {
     return '';
   }
 
+  String _extractIdpel(List<String> lines) {
+    final regex = RegExp(
+      r'(?:id\s*pel(?:anggan)?|idpel)\s*[:\-]?\s*(\d{8,16})',
+      caseSensitive: false,
+    );
+    for (int i = 0; i < lines.length; i++) {
+      final m = regex.firstMatch(lines[i]);
+      if (m != null) return m.group(1)!.trim();
+      if (RegExp(r'^(?:id\s*pel(?:anggan)?|idpel)\s*[:\-]?$', caseSensitive: false)
+              .hasMatch(lines[i].trim()) &&
+          i + 1 < lines.length) {
+        final next = lines[i + 1].replaceAll(RegExp(r'[^0-9]'), '');
+        if (next.length >= 8 && next.length <= 16) return next;
+      }
+    }
+    return '';
+  }
+
+  String _extractMeterOrAccountNumber(
+    List<String> lines,
+    List<String> destLines,
+    ReceiptType type,
+  ) {
+    final meterRegex = RegExp(
+      r'(?:no\.?\s*meter|nomor\s*meter)\s*[:\-]?\s*(\d{8,16})',
+      caseSensitive: false,
+    );
+    for (int i = 0; i < lines.length; i++) {
+      final m = meterRegex.firstMatch(lines[i]);
+      if (m != null) return m.group(1)!.trim();
+      if (RegExp(r'^(?:no\.?\s*meter|nomor\s*meter)\s*[:\-]?$', caseSensitive: false)
+              .hasMatch(lines[i].trim()) &&
+          i + 1 < lines.length) {
+        final next = lines[i + 1].replaceAll(RegExp(r'[^0-9]'), '');
+        if (next.length >= 8 && next.length <= 16) return next;
+      }
+    }
+    return _extractAccountNumber(lines, destLines, type);
+  }
+
   String _extractTokenCode(String rawText) {
     final grouped = RegExp(
       r'(\d{4})[\s\-]+(\d{4})[\s\-]+(\d{4})[\s\-]+(\d{4})[\s\-]+(\d{4})',
@@ -1425,7 +1802,7 @@ class ReceiptOcrService {
     ).firstMatch(rawText);
     final parts = <String>[
       if (daya != null) daya.group(1)!.trim(),
-      if (kwhText != null) kwhText,
+      ?kwhText,
     ];
     return parts.join(' • ');
   }
@@ -1445,7 +1822,7 @@ class ReceiptOcrService {
     //    - "Periode: Desember 2026" / "Periode Okt 2026"
     //    - "Periode: 12/2026" / "Periode 2026-12"
     final periode = RegExp(
-      r'periode(?:\s*(?:tagihan|pembayaran|bayar))?\s*[:\-]?\s*(\d{1,2}\s*(?:bulan|bln)\b|(?:jan|feb|mar|apr|mei|may|jun|jul|agu|agt|aug|sep|okt|oct|nov|des|dec)[a-z]*\s*\d{2,4}|\d{1,2}\s*[\/\-]\s*\d{2,4}|\d{4}\s*[\/\-]\s*\d{1,2})',
+      r'(?:periode(?:\s*(?:tagihan|pembayaran|bayar))?|bayar\s*sampai)\s*[:\-]?\s*(\d{1,2}\s*(?:bulan|bln)\b|\d{1,2}\s+(?:jan|feb|mar|apr|mei|may|jun|jul|agu|agt|aug|sep|okt|oct|nov|des|dec)[a-z]*\s*\d{2,4}|(?:jan|feb|mar|apr|mei|may|jun|jul|agu|agt|aug|sep|okt|oct|nov|des|dec)[a-z]*\s*\d{2,4}|\d{1,2}\s*[\/\-]\s*\d{2,4}|\d{4}\s*[\/\-]\s*\d{1,2})',
       caseSensitive: false,
     ).firstMatch(rawText);
     if (periode != null) {

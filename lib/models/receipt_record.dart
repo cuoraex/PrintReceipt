@@ -91,8 +91,10 @@ class ReceiptRecord {
     this.customerName = '',
     this.referenceNumber = '',
     this.externalRef = '',
+    this.externalRefLabel = 'SN',
     this.tokenCode = '',
     this.kwhInfo = '',
+    this.idpel = '',
     this.notes = '',
     this.items = const [],
   });
@@ -111,10 +113,12 @@ class ReceiptRecord {
   final String customerName;
   final String referenceNumber;
   final String externalRef;
+  final String externalRefLabel;
 
   // Token Listrik metadata
   final String tokenCode;
   final String kwhInfo;
+  final String idpel;
 
   // Optional notes & itemized bill list
   final String notes;
@@ -135,8 +139,10 @@ class ReceiptRecord {
     'customerName': customerName,
     'referenceNumber': referenceNumber,
     'externalRef': externalRef,
+    'externalRefLabel': externalRefLabel,
     'tokenCode': tokenCode,
     'kwhInfo': kwhInfo,
+    'idpel': idpel,
     'notes': notes,
     'items': items.map((e) => e.toJson()).toList(),
   };
@@ -161,8 +167,10 @@ class ReceiptRecord {
       customerName: json['customerName'] as String? ?? '',
       referenceNumber: json['referenceNumber'] as String? ?? '',
       externalRef: json['externalRef'] as String? ?? '',
+      externalRefLabel: json['externalRefLabel'] as String? ?? 'SN',
       tokenCode: json['tokenCode'] as String? ?? '',
       kwhInfo: json['kwhInfo'] as String? ?? '',
+      idpel: json['idpel'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
       items: rawItems
           .whereType<Map<String, dynamic>>()
@@ -304,7 +312,7 @@ class CounterSettings {
   final String storePhone;
   final String footerNote;
   final String logoPath;
-  final double logoSize; // 0.5 (Kecil) .. 1.6 (Besar)
+  final double logoSize; // 0.5 (Kecil) .. 1.5 (Besar)
   final bool showLogo;
   final int paperWidthMm; // 58 or 80
   final int defaultTransferFee;
@@ -323,22 +331,24 @@ class CounterSettings {
   final String lastAutoBackupAt;
   final String lastAutoBackupError;
 
-  /// Resolves the automatic admin fee for a transaction based on [showAdmin],
-  /// [adminFeeMode] (`fixed` vs `dynamic` tiered ranges), and [amount].
+  /// Resolves the automatic admin fee for a transaction:
+  /// - `Token Listrik` & `Tagihan` always use flat fees (`defaultTokenFee` / `defaultBillFee`).
+  /// - `Bukti Transfer` always uses dynamic tiered ranges (`adminFeeTiers`).
+  /// - `Penjualan` has no admin fee (`0`).
   int resolveAdminFee(ReceiptType type, int amount) {
     if (!showAdmin || type == ReceiptType.penjualan) return 0;
-    if (adminFeeMode == AdminFeeMode.dynamic && adminFeeTiers.isNotEmpty) {
+    if (type == ReceiptType.transfer) {
       for (final tier in adminFeeTiers) {
         if (amount >= tier.minAmount && amount <= tier.maxAmount) {
           return tier.fee;
         }
       }
+      return 0;
     }
     return switch (type) {
-      ReceiptType.transfer => defaultTransferFee,
-      ReceiptType.penjualan => 0,
       ReceiptType.tokenListrik => defaultTokenFee,
       ReceiptType.tagihan => defaultBillFee,
+      ReceiptType.transfer || ReceiptType.penjualan => 0,
     };
   }
 
@@ -459,7 +469,7 @@ class CounterSettings {
       storePhone: json['storePhone'] as String? ?? '',
       footerNote: json['footerNote'] as String? ?? '',
       logoPath: json['logoPath'] as String? ?? '',
-      logoSize: ((json['logoSize'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 1.6),
+      logoSize: ((json['logoSize'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 1.5),
       showLogo: json['showLogo'] as bool? ?? true,
       paperWidthMm: (json['paperWidthMm'] as num?)?.toInt() ?? 58,
       defaultTransferFee: (json['defaultTransferFee'] as num?)?.toInt() ?? 0,

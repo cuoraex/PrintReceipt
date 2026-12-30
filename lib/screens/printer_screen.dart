@@ -202,7 +202,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
                           shape: BoxShape.circle,
                           color: connected
                               ? AppColors.darkCard
-                              : AppColors.darkCardSurface,
+                              : AppColors.lime.withValues(alpha: 0.18),
                         ),
                         child: Icon(
                           connected
@@ -251,26 +251,30 @@ class _PrinterScreenState extends State<PrinterScreen> {
                           borderRadius: BorderRadius.circular(999),
                           color: connected
                               ? AppColors.darkCard
-                              : AppColors.darkCardSurface,
+                              : Colors.white,
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Container(
-                              width: 6.5,
-                              height: 6.5,
+                              width: 7,
+                              height: 7,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: AppColors.lime,
+                                color: connected
+                                    ? const Color(0xFF22C55E)
+                                    : const Color(0xFFEF4444),
                               ),
                             ),
                             const SizedBox(width: 5),
                             Text(
                               connected ? 'Aktif' : 'Terputus',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.white,
+                                color: connected
+                                    ? Colors.white
+                                    : AppColors.onLime,
                               ),
                             ),
                           ],
@@ -285,7 +289,14 @@ class _PrinterScreenState extends State<PrinterScreen> {
                         child: M3Card(
                           borderRadius: 999,
                           padding: const EdgeInsets.symmetric(vertical: 12),
-                          color: connected ? Colors.white : AppColors.lime,
+                          color: connected
+                              ? (AppColors.isDark
+                                  ? Colors.white.withValues(alpha: 0.72)
+                                  : Colors.white.withValues(alpha: 0.75))
+                              : AppColors.lime,
+                          borderColor: connected
+                              ? AppColors.onLime.withValues(alpha: 0.14)
+                              : null,
                           onTap: _scanning ? null : _scanDevices,
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -294,10 +305,13 @@ class _PrinterScreenState extends State<PrinterScreen> {
                                 const SizedBox(
                                   width: 15,
                                   height: 15,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.onLime,
+                                  ),
                                 )
                               else
-                                Icon(
+                                const Icon(
                                   Icons.bluetooth_searching_rounded,
                                   size: 18,
                                   color: AppColors.onLime,
@@ -404,21 +418,31 @@ class _PrinterScreenState extends State<PrinterScreen> {
             const SizedBox(height: 18),
 
             // Paired devices list
-            Text(
-              'Perangkat Terdeteksi',
-              style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w500,
-                color: AppColors.ink,
-              ),
+            Row(
+              children: [
+                Text(
+                  'Perangkat Terdeteksi',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.ink,
+                  ),
+                ),
+                const Spacer(),
+                if (_connecting)
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: AppColors.isDark
+                          ? AppColors.lime
+                          : AppColors.secondary,
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
-
-            if (_connecting)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: LinearProgressIndicator(minHeight: 2),
-              ),
 
             if (_devices.isEmpty)
               M3Card(
@@ -516,7 +540,9 @@ class _PrinterDeviceTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                    color: isActive ? AppColors.onLime : AppColors.ink,
+                    color: isActive
+                        ? AppColors.onSecondaryContainer
+                        : AppColors.ink,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -525,7 +551,7 @@ class _PrinterDeviceTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     color: isActive
-                        ? AppColors.onLime.withValues(alpha: 0.72)
+                        ? AppColors.onSecondaryContainer.withValues(alpha: 0.78)
                         : AppColors.inkSubtle,
                   ),
                 ),

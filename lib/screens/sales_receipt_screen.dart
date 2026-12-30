@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +17,101 @@ class SalesReceiptScreen extends StatefulWidget {
 
   @override
   State<SalesReceiptScreen> createState() => _SalesReceiptScreenState();
+}
+
+class _HoldRepeatButton extends StatefulWidget {
+  const _HoldRepeatButton({
+    required this.icon,
+    required this.enabled,
+    required this.onStep,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onStep;
+
+  @override
+  State<_HoldRepeatButton> createState() => _HoldRepeatButtonState();
+}
+
+class _HoldRepeatButtonState extends State<_HoldRepeatButton> {
+  Timer? _initialDelay;
+  Timer? _repeatTimer;
+  int _ticks = 0;
+
+  void _stop() {
+    _initialDelay?.cancel();
+    _initialDelay = null;
+    _repeatTimer?.cancel();
+    _repeatTimer = null;
+    _ticks = 0;
+  }
+
+  void _startHold() {
+    if (!widget.enabled) return;
+    _stop();
+    widget.onStep();
+    HapticFeedback.selectionClick();
+    _initialDelay = Timer(const Duration(milliseconds: 300), () {
+      _scheduleNextTick();
+    });
+  }
+
+  void _scheduleNextTick() {
+    if (!mounted || !widget.enabled) {
+      _stop();
+      return;
+    }
+    _ticks++;
+    final intervalMs = _ticks > 20 ? 35 : (_ticks > 8 ? 65 : 105);
+    _repeatTimer = Timer(Duration(milliseconds: intervalMs), () {
+      if (!mounted || !widget.enabled) {
+        _stop();
+        return;
+      }
+      widget.onStep();
+      _scheduleNextTick();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _HoldRepeatButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _stop();
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.enabled ? (_) => _startHold() : null,
+      onTapUp: (_) => _stop(),
+      onTapCancel: _stop,
+      child: Opacity(
+        opacity: widget.enabled ? 1.0 : 0.4,
+        child: Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppColors.surfaceContainer,
+            border: Border.all(color: AppColors.outlineVariant),
+          ),
+          child: Icon(
+            widget.icon,
+            size: 16,
+            color: AppColors.ink,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _SaleLine {
@@ -35,6 +132,7 @@ class _SaleLine {
 
 class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
   final List<_SaleLine> _lines = [];
+  int? _openSwipeIndex;
   final _customerCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _tableCtrl = TextEditingController();
@@ -137,7 +235,10 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
       ),
     );
     if (ok == true && mounted) {
-      setState(() => _lines.removeAt(index));
+      setState(() {
+        _openSwipeIndex = null;
+        _lines.removeAt(index);
+      });
     }
   }
 
@@ -212,15 +313,9 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: false,
-          title: Text(
-            'Struk Penjualan',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink,
-              letterSpacing: -0.3,
-            ),
-          ),
+          leadingWidth: 56,
+          leading: const M3BackButton(),
+          title: const Text('Struk Penjualan'),
           centerTitle: true,
         ),
         body: ListenableBuilder(
@@ -254,24 +349,31 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
                             horizontal: 14,
                             vertical: 8,
                           ),
-                          color: AppColors.lime,
-                          borderColor: AppColors.outline,
+                          color: AppColors.isDark
+                              ? AppColors.lime
+                              : AppColors.darkCard,
+                          borderColor:
+                              AppColors.isDark ? AppColors.outline : null,
                           onTap: _openAddProductSheet,
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.add_rounded,
                                 size: 17,
-                                color: AppColors.onLime,
+                                color: AppColors.isDark
+                                    ? AppColors.onLime
+                                    : Colors.white,
                               ),
-                              SizedBox(width: 4),
+                              const SizedBox(width: 4),
                               Text(
                                 'Tambah Produk',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.onLime,
+                                  color: AppColors.isDark
+                                      ? AppColors.onLime
+                                      : Colors.white,
                                 ),
                               ),
                             ],
@@ -322,122 +424,100 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
                       Column(
                         children: List.generate(_lines.length, (i) {
                           final line = _lines[i];
+                          final radius = m3GroupBorderRadius(i, _lines.length);
+                          final isOpen = _openSwipeIndex == i;
                           return Padding(
                             padding: EdgeInsets.only(
                               bottom: i == _lines.length - 1 ? 0 : 4,
                             ),
-                            child: M3Card(
-                              customBorderRadius:
-                                  m3GroupBorderRadius(i, _lines.length),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 11,
-                              ),
-                              color: AppColors.surfaceContainerLow,
-                              borderColor: AppColors.isDark
-                                  ? AppColors.outlineVariant
-                                  : null,
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          line.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13.8,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppColors.ink,
+                            child: M3SwipeToRevealDelete(
+                              key: ValueKey('${line.name}_$i'),
+                              borderRadius: radius,
+                              isOpen: isOpen,
+                              onOpenChanged: (open) {
+                                setState(() {
+                                  if (open) {
+                                    _openSwipeIndex = i;
+                                  } else if (_openSwipeIndex == i) {
+                                    _openSwipeIndex = null;
+                                  }
+                                });
+                              },
+                              onDelete: () => _confirmRemoveLine(i),
+                              child: M3Card(
+                                customBorderRadius: radius,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                color: AppColors.surfaceContainerLow,
+                                borderColor: AppColors.isDark
+                                    ? AppColors.outlineVariant
+                                    : null,
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            line.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.8,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.ink,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${ReceiptFormatter.rupiah(line.price)} • Subtotal ${ReceiptFormatter.rupiah(line.subtotal)}',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: AppColors.inkSubtle,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${ReceiptFormatter.rupiah(line.price)} • Subtotal ${ReceiptFormatter.rupiah(line.subtotal)}',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: AppColors.inkSubtle,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  // Qty stepper
-                                  M3Card(
-                                    borderRadius: 999,
-                                    padding: EdgeInsets.zero,
-                                    color: AppColors.surfaceContainer,
-                                    onTap: line.qty > 1
-                                        ? () => setState(() => line.qty -= 1)
-                                        : null,
-                                    child: SizedBox(
-                                      width: 28,
-                                      height: 28,
-                                      child: Icon(
-                                        Icons.remove_rounded,
-                                        size: 16,
-                                        color: AppColors.ink,
-                                      ),
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    width: 28,
-                                    child: Text(
-                                      '${line.qty}',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 13.2,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.ink,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
                                         ],
                                       ),
                                     ),
-                                  ),
-                                  M3Card(
-                                    borderRadius: 999,
-                                    padding: EdgeInsets.zero,
-                                    color: AppColors.surfaceContainer,
-                                    onTap: () => setState(() => line.qty += 1),
-                                    child: SizedBox(
-                                      width: 28,
-                                      height: 28,
-                                      child: Icon(
-                                        Icons.add_rounded,
-                                        size: 16,
-                                        color: AppColors.ink,
+                                    const SizedBox(width: 8),
+                                    // Qty stepper (tap = ±1, press & hold = rapid repeat)
+                                    _HoldRepeatButton(
+                                      icon: Icons.remove_rounded,
+                                      enabled: line.qty > 1,
+                                      onStep: () {
+                                        if (line.qty > 1) {
+                                          setState(() => line.qty -= 1);
+                                        }
+                                      },
+                                    ),
+                                    SizedBox(
+                                      width: 32,
+                                      child: Text(
+                                        '${line.qty}',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 13.2,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.ink,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  M3Card(
-                                    borderRadius: 999,
-                                    padding: EdgeInsets.zero,
-                                    color: AppColors.isDark
-                                        ? AppColors.errorContainer
-                                        : const Color(0xFFFBD5D5),
-                                    onTap: () => _confirmRemoveLine(i),
-                                    child: SizedBox(
-                                      width: 36,
-                                      height: 36,
-                                      child: Icon(
-                                        Icons.delete_outline_rounded,
-                                        size: 19,
-                                        color: AppColors.isDark
-                                            ? AppColors.error
-                                            : const Color(0xFFA61414),
-                                      ),
+                                    _HoldRepeatButton(
+                                      icon: Icons.add_rounded,
+                                      enabled: true,
+                                      onStep: () => setState(() => line.qty += 1),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           );
@@ -531,6 +611,7 @@ class _SalesReceiptScreenState extends State<SalesReceiptScreen> {
                           icon: Icons.receipt_long_rounded,
                           color: AppColors.lime,
                           foregroundColor: AppColors.onLime,
+                          borderColor: AppColors.outline,
                           onPressed: _openPreview,
                         ),
                       ),
@@ -633,22 +714,6 @@ class _AddProductSheetState extends State<_AddProductSheet> {
               color: AppColors.ink,
             ),
           ),
-          if (widget.products.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            M3TextField(
-              controller: _searchCtrl,
-              label: 'Cari produk',
-              hint: 'Nama produk...',
-              prefixIcon: Icons.search_rounded,
-              onChanged: (_) => setState(() {}),
-              suffix: _searchCtrl.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () => setState(() => _searchCtrl.clear()),
-                    )
-                  : null,
-            ),
-          ],
           const SizedBox(height: 12),
           if (filtered.isEmpty)
             M3Card(
@@ -689,9 +754,10 @@ class _AddProductSheetState extends State<_AddProductSheet> {
               ),
             )
           else
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxListHeight),
-              child: ListView.separated(
+            Flexible(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxListHeight),
+                child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: filtered.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 4),
@@ -739,7 +805,7 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                ReceiptFormatter.rupiah(p.price),
+                                '${ReceiptFormatter.rupiah(p.price)} • Stok ${ReceiptFormatter.formatDigits(p.qty)}',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: AppColors.inkSubtle,
@@ -764,6 +830,23 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                 },
               ),
             ),
+            ),
+          if (widget.products.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            M3TextField(
+              controller: _searchCtrl,
+              label: 'Cari produk',
+              hint: 'Nama produk...',
+              prefixIcon: Icons.search_rounded,
+              onChanged: (_) => setState(() {}),
+              suffix: _searchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => setState(() => _searchCtrl.clear()),
+                    )
+                  : null,
+            ),
+          ],
         ],
       ),
     );

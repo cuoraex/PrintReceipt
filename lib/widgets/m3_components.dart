@@ -67,6 +67,10 @@ class M3SegmentedSwitch<T> extends StatelessWidget {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(999),
                   color: pillColor,
+                  border: Border.all(
+                    color: AppColors.outline,
+                    width: 1.0,
+                  ),
                 ),
               ),
             ),
@@ -529,6 +533,7 @@ class M3FilledButton extends StatelessWidget {
     this.icon,
     this.color,
     this.foregroundColor,
+    this.borderColor,
   });
 
   final String label;
@@ -536,6 +541,7 @@ class M3FilledButton extends StatelessWidget {
   final IconData? icon;
   final Color? color;
   final Color? foregroundColor;
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
@@ -546,7 +552,12 @@ class M3FilledButton extends StatelessWidget {
       opacity: enabled ? 1.0 : 0.45,
       child: Material(
         color: color ?? AppColors.primary,
-        borderRadius: radius,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: borderColor != null
+              ? BorderSide(color: borderColor!, width: 1.0)
+              : BorderSide.none,
+        ),
         child: InkWell(
           borderRadius: radius,
           onTap: enabled
@@ -677,6 +688,305 @@ class M3TextField extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Reusable circular Material 3 back button matching the active app theme.
+class M3BackButton extends StatelessWidget {
+  const M3BackButton({super.key, this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 14),
+      child: Center(
+        child: M3Card(
+          borderRadius: 999,
+          padding: EdgeInsets.zero,
+          color: AppColors.surfaceContainerLow,
+          borderColor: AppColors.outlineVariant,
+          onTap: onPressed ?? () => Navigator.of(context).maybePop(),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Icon(
+              Icons.arrow_back_rounded,
+              size: 20,
+              color: AppColors.ink,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows a gentle warning dialog when a scanned screenshot shares the same
+/// SN / reference number as an already-saved receipt.
+/// Returns `true` if the user chooses to continue anyway.
+Future<bool> showDuplicateReceiptDialog(
+  BuildContext context, {
+  required String existingDate,
+  required String existingTitle,
+  required String existingAmount,
+  required String externalRef,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: AppColors.outlineVariant),
+      ),
+      title: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.tertiaryContainer,
+            ),
+            child: Icon(
+              Icons.warning_amber_rounded,
+              color: AppColors.tertiary,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Struk Terdeteksi Duplikat',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: Text(
+        'Transaksi dengan SN/Ref ini sudah pernah tercatat sebelumnya:\n\n'
+        '• $existingTitle\n'
+        '• $existingAmount\n'
+        '• $existingDate\n'
+        '• SN: $externalRef\n\n'
+        'Tetap lanjutkan membuka struk ini?',
+        style: TextStyle(
+          fontSize: 13,
+          height: 1.45,
+          color: AppColors.inkMuted,
+        ),
+      ),
+      actions: [
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.surfaceContainer,
+                  foregroundColor: AppColors.ink,
+                  elevation: 0,
+                  minimumSize: const Size.fromHeight(44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.lime,
+                  foregroundColor: AppColors.onLime,
+                  elevation: 0,
+                  minimumSize: const Size.fromHeight(44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Tetap Lanjut'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+  return result == true;
+}
+
+/// Shared swipe-left wrapper revealing a seamless Delete button attached to
+/// the card's right edge, clipped to [borderRadius].
+class M3SwipeToRevealDelete extends StatefulWidget {
+  const M3SwipeToRevealDelete({
+    super.key,
+    required this.borderRadius,
+    required this.isOpen,
+    this.enabled = true,
+    required this.onOpenChanged,
+    required this.onDelete,
+    required this.child,
+  });
+
+  final BorderRadius borderRadius;
+  final bool isOpen;
+  final bool enabled;
+  final ValueChanged<bool> onOpenChanged;
+  final VoidCallback onDelete;
+  final Widget child;
+
+  @override
+  State<M3SwipeToRevealDelete> createState() => _M3SwipeToRevealDeleteState();
+}
+
+class _M3SwipeToRevealDeleteState extends State<M3SwipeToRevealDelete> {
+  static const double _actionWidth = 58;
+  double _dragOffset = 0;
+  bool _dragging = false;
+  bool _pressedDelete = false;
+
+  @override
+  void didUpdateWidget(covariant M3SwipeToRevealDelete oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && oldWidget.enabled) {
+      _dragging = false;
+      _dragOffset = 0;
+    } else if (!widget.isOpen && oldWidget.isOpen && !_dragging) {
+      _dragOffset = 0;
+    }
+  }
+
+  double get _currentOffset {
+    if (_dragging) return _dragOffset;
+    return widget.isOpen ? -_actionWidth : 0;
+  }
+
+  void _onDragStart(DragStartDetails _) {
+    _dragging = true;
+    _dragOffset = widget.isOpen ? -_actionWidth : 0;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    setState(() {
+      _dragOffset = (_dragOffset + details.delta.dx).clamp(-_actionWidth, 0.0);
+    });
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final shouldOpen = velocity < -200 || _dragOffset <= -_actionWidth * 0.45;
+    setState(() {
+      _dragging = false;
+      _dragOffset = shouldOpen ? -_actionWidth : 0;
+    });
+    widget.onOpenChanged(shouldOpen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = AppColors.isDark
+        ? AppColors.errorContainer
+        : const Color(0xFFB71C1C);
+    final fgColor = AppColors.isDark ? AppColors.error : Colors.white;
+    final duration = _dragging
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+
+    final showAction = _dragging || _currentOffset < -0.5;
+
+    return ClipRRect(
+      borderRadius: widget.borderRadius,
+      child: GestureDetector(
+        onHorizontalDragStart: widget.enabled ? _onDragStart : null,
+        onHorizontalDragUpdate: widget.enabled ? _onDragUpdate : null,
+        onHorizontalDragEnd: widget.enabled ? _onDragEnd : null,
+        child: Stack(
+          children: [
+            if (showAction)
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: -_actionWidth,
+                width: _actionWidth + 24,
+                child: AnimatedContainer(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  transform: Matrix4.translationValues(_currentOffset, 0, 0),
+                  child: Material(
+                    color: bgColor,
+                    child: InkWell(
+                      onTap: widget.onDelete,
+                      child: const Padding(
+                        padding: EdgeInsets.only(left: 24),
+                        child: SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (showAction)
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: -_actionWidth,
+                width: _actionWidth,
+                child: AnimatedContainer(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  transform: Matrix4.translationValues(_currentOffset, 0, 0),
+                  child: IgnorePointer(
+                    ignoring: _currentOffset > -20,
+                    child: Listener(
+                      onPointerDown: (_) =>
+                          setState(() => _pressedDelete = true),
+                      onPointerUp: (_) =>
+                          setState(() => _pressedDelete = false),
+                      onPointerCancel: (_) =>
+                          setState(() => _pressedDelete = false),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onDelete,
+                        child: AnimatedScale(
+                          scale: _pressedDelete ? 0.84 : 1.0,
+                          duration: Duration(
+                            milliseconds: _pressedDelete ? 90 : 180,
+                          ),
+                          curve: _pressedDelete
+                              ? Curves.easeOutCubic
+                              : Curves.easeOutBack,
+                          child: Center(
+                            child: Icon(
+                              Icons.delete_outline_rounded,
+                              color: fgColor,
+                              size: 21,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              transform: Matrix4.translationValues(_currentOffset, 0, 0),
+              child: widget.child,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

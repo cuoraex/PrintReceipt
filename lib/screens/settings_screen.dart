@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../controllers/app_controller.dart';
 import '../models/receipt_record.dart';
 import '../services/receipt_formatter.dart';
+import '../services/receipt_ocr_service.dart';
 import '../theme/material3_theme.dart';
 import '../widgets/m3_components.dart';
 import 'about_screen.dart';
@@ -146,6 +147,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   static const _filesChannel = MethodChannel('com.printreceipt/files');
 
+  Future<void> _saveOcrLog() async {
+    widget.controller.setSuppressResumeReconnect(true);
+    try {
+      final logText = ReceiptOcrService.exportScanLogsText();
+      final now = DateTime.now();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+      final saved = await _filesChannel.invokeMethod<bool>(
+        'saveJsonFile',
+        {
+          'fileName': 'PrintReceipt_OCR_Log_$stamp.txt',
+          'content': logText,
+          'mimeType': 'text/plain',
+        },
+      );
+      if (!mounted) return;
+      if (saved == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Log OCR berhasil disimpan ke file .txt.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan log OCR: $e')),
+      );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        widget.controller.setSuppressResumeReconnect(false);
+      });
+    }
+  }
+
   Future<void> _exportBackup() async {
     widget.controller.setSuppressResumeReconnect(true);
     try {
@@ -211,13 +247,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
           title: const Text('Pulihkan Cadangan?'),
           content: Text(previewText),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Pulihkan'),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.surfaceContainer,
+                      foregroundColor: AppColors.ink,
+                      elevation: 0,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: const Text('Batal'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.lime,
+                      foregroundColor: AppColors.onLime,
+                      elevation: 0,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Pulihkan'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -417,7 +480,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Atur identitas konter & biaya admin default.',
+          'Atur identitas toko & biaya admin default.',
           style: TextStyle(fontSize: 13, color: AppColors.inkSubtle),
         ),
         const SizedBox(height: 24),
@@ -445,7 +508,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    'Profil Toko / Konter (Header Struk)',
+                    'Profil Toko (Header Struk)',
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w600,
@@ -455,7 +518,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              // Centered Logo Struk at the top of Profil Konter with size slider
+              // Centered Logo Struk at the top of Profil Toko with size slider
               ListenableBuilder(
                 listenable: widget.controller,
                 builder: (context, _) {
@@ -499,6 +562,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               borderRadius: 999,
                               padding: const EdgeInsets.symmetric(vertical: 11),
                               color: AppColors.primaryContainer,
+                              borderColor: AppColors.outlineVariant,
                               onTap: _pickLogo,
                               child: Center(
                                 child: Text(
@@ -522,6 +586,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 color: AppColors.isDark
                                     ? AppColors.errorContainer
                                     : const Color(0xFFFBD5D5),
+                                borderColor: (AppColors.isDark
+                                        ? AppColors.error
+                                        : const Color(0xFFA61414))
+                                    .withValues(alpha: 0.35),
                                 onTap: _removeLogo,
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -570,7 +638,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               fontWeight: FontWeight.w600,
                               color: AppColors.isDark
                                   ? AppColors.lime
-                                  : AppColors.secondary,
+                                  : AppColors.outline,
                               fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
@@ -587,10 +655,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           Expanded(
                             child: Slider(
-                              value: logoSize,
+                              value: logoSize.clamp(0.5, 1.5),
                               min: 0.5,
-                              max: 1.6,
-                              divisions: 11,
+                              max: 1.5,
+                              divisions: 10,
                               onChanged: (value) {
                                 widget.controller.updateSettings(
                                   widget.controller.settings
@@ -641,7 +709,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 12),
               M3TextField(
                 controller: _nameCtrl,
-                label: 'Nama Toko / Konter',
+                label: 'Nama Toko',
                 prefixIcon: Icons.badge_outlined,
               ),
               const SizedBox(height: 12),
@@ -695,6 +763,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 14),
+
+        // Dedicated Ubah Biaya Admin menu card with inline toggle
+        ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final s = widget.controller.settings;
+            return M3Card(
+              borderRadius: 22,
+              onTap: () {
+                Navigator.of(context).push(
+                  m3SlideRoute(
+                    AdminFeeSettingsScreen(controller: widget.controller),
+                  ),
+                );
+              },
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.limeContainer,
+                    ),
+                    child: Icon(
+                      Icons.payments_outlined,
+                      color: AppColors.secondary,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Ubah Biaya Admin',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                  Switch(
+                    value: s.showAdmin,
+                    onChanged: (v) async {
+                      await widget.controller.updateSettings(
+                        s.copyWith(showAdmin: v),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.inkSubtle,
+                  ),
+                ],
+              ),
+            );
+          },
         ),
         const SizedBox(height: 14),
 
@@ -1134,74 +1262,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Dedicated Biaya Admin menu card
-        ListenableBuilder(
-          listenable: widget.controller,
-          builder: (context, _) {
-            final s = widget.controller.settings;
-            final subtitle = !s.showAdmin
-                ? 'Disembunyikan di struk'
-                : s.adminFeeMode == AdminFeeMode.dynamic
-                    ? 'Admin Dinamis • ${s.adminFeeTiers.length} rentang'
-                    : 'Admin Tetap';
-            return M3Card(
-              borderRadius: 22,
-              onTap: () {
-                Navigator.of(context).push(
-                  m3SlideRoute(
-                    AdminFeeSettingsScreen(controller: widget.controller),
-                  ),
-                );
-              },
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.limeContainer,
-                    ),
-                    child: Icon(
-                      Icons.payments_outlined,
-                      color: AppColors.secondary,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Biaya Admin',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.ink,
-                          ),
-                        ),
-                        Text(
-                          subtitle,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppColors.inkMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppColors.inkSubtle,
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 14),
-
         // Offline Backup & Restore + Auto Backup card
         ListenableBuilder(
           listenable: widget.controller,
@@ -1263,6 +1323,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.file_download_outlined,
                           color: AppColors.lime,
                           foregroundColor: AppColors.onLime,
+                          borderColor: AppColors.outline,
                           onPressed: _exportBackup,
                         ),
                       ),
@@ -1273,6 +1334,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.file_upload_outlined,
                           color: AppColors.limeContainer,
                           foregroundColor: AppColors.onSecondaryContainer,
+                          borderColor: AppColors.outline,
                           onPressed: _importBackup,
                         ),
                       ),
@@ -1611,6 +1673,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 12),
 
+        // Simpan Log OCR (.txt) card for easy bug reporting
+        M3Card(
+          borderRadius: 22,
+          onTap: _saveOcrLog,
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.limeContainer,
+                ),
+                child: Icon(
+                  Icons.description_outlined,
+                  color: AppColors.secondary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Simpan Log OCR (.txt)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    Text(
+                      ReceiptOcrService.scanLogCount > 0
+                          ? '${ReceiptOcrService.scanLogCount} hasil scan tersimpan untuk laporan bug'
+                          : 'Kirim log saat ada transaksi yang salah terbaca',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.inkSubtle,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
         // Tentang Aplikasi button
         M3Card(
           borderRadius: 22,
@@ -1667,7 +1782,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 14),
         Center(
           child: Text(
-            'PrintReceipt v1.0',
+            'PrintReceipt v1.1',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,

@@ -271,10 +271,13 @@ class BluetoothPrinterService {
         if (record.accountNumber.isNotEmpty) {
           writeColonRow('METER', record.accountNumber);
         }
+        if (record.idpel.isNotEmpty) {
+          writeColonRow('IDPEL', record.idpel);
+        }
         if (record.customerName.isNotEmpty) {
           writeColonRow('NAMA', record.customerName);
         }
-        if (record.kwhInfo.isNotEmpty) writeColonRow('TRF/DY', record.kwhInfo);
+        if (record.kwhInfo.isNotEmpty) writeColonRow('TRF/DAYA', record.kwhInfo);
 
         // 5. BIG BOLD 2-line 20-digit Token Listrik (matches 28/29px preview!)
         if (record.tokenCode.isNotEmpty) {
@@ -342,7 +345,12 @@ class BluetoothPrinterService {
 
       // 6. Totals block
       writeLine(line);
-      writeLine(pair('NOMINAL', ReceiptFormatter.rupiah(record.amount)));
+      writeLine(
+        pair(
+          record.type == ReceiptType.tokenListrik ? 'NOMINAL TOKEN' : 'NOMINAL',
+          ReceiptFormatter.rupiah(record.amount),
+        ),
+      );
       if (settings.showAdmin) {
         writeLine(pair('ADMIN', ReceiptFormatter.rupiah(record.adminFee)));
       }

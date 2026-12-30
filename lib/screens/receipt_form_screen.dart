@@ -36,6 +36,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
   late final TextEditingController _refCtrl;
   late final TextEditingController _tokenCtrl;
   late final TextEditingController _kwhCtrl;
+  late final TextEditingController _idpelCtrl;
   late final TextEditingController _notesCtrl;
 
   // Dynamic items for Tagihan
@@ -75,6 +76,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
     _refCtrl = TextEditingController(text: _generateRef());
     _tokenCtrl = TextEditingController();
     _kwhCtrl = TextEditingController();
+    _idpelCtrl = TextEditingController();
     _notesCtrl = TextEditingController();
 
     _amountCtrl.addListener(_syncAutoAdmin);
@@ -108,6 +110,9 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
     }
     if (data.accountNumber.isNotEmpty) {
       _accountCtrl.text = data.accountNumber;
+    }
+    if (data.idpel.isNotEmpty) {
+      _idpelCtrl.text = data.idpel;
     }
     if (data.amount > 0) {
       _amountCtrl.text = data.amount.toString();
@@ -158,6 +163,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
     _refCtrl.dispose();
     _tokenCtrl.dispose();
     _kwhCtrl.dispose();
+    _idpelCtrl.dispose();
     _notesCtrl.dispose();
     for (final item in _billItems) {
       item.dispose();
@@ -234,6 +240,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
       referenceNumber: _refCtrl.text.trim(),
       tokenCode: _tokenCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
       kwhInfo: _kwhCtrl.text.trim(),
+      idpel: _idpelCtrl.text.trim(),
       notes: _notesCtrl.text.trim(),
       items: items,
     );
@@ -260,15 +267,9 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: false,
-          title: Text(
-            type.label,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink,
-              letterSpacing: -0.3,
-            ),
-          ),
+          leadingWidth: 56,
+          leading: const M3BackButton(),
+          title: Text(type.label),
           centerTitle: true,
           actions: [
             Padding(
@@ -417,6 +418,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
                         ReceiptType.transfer => 'Nomor Rekening / E-Wallet Tujuan',
                         ReceiptType.tokenListrik => 'Nomor Meter / ID Pelanggan PLN',
                         ReceiptType.tagihan => 'ID Pelanggan / Nomor Tagihan',
+                        ReceiptType.penjualan => 'Nomor Referensi / Catatan',
                       },
                       hint: type == ReceiptType.tokenListrik
                           ? 'Contoh: 531209881234'
@@ -434,6 +436,14 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
                       prefixIcon: Icons.person_outline_rounded,
                     ),
                     if (type == ReceiptType.tokenListrik) ...[
+                      const SizedBox(height: 12),
+                      M3TextField(
+                        controller: _idpelCtrl,
+                        label: 'IDPEL (Opsional)',
+                        hint: 'Contoh: 535312271708',
+                        prefixIcon: Icons.badge_outlined,
+                        keyboardType: TextInputType.number,
+                      ),
                       const SizedBox(height: 12),
                       M3TextField(
                         controller: _tokenCtrl,
@@ -587,7 +597,7 @@ class _ReceiptFormScreenState extends State<ReceiptFormScreen> {
                     const SizedBox(height: 12),
                     M3TextField(
                       controller: _adminCtrl,
-                      label: 'Biaya Admin / Jasa Konter (Rp.)',
+                      label: 'Biaya Admin / Jasa Toko (Rp.)',
                       hint: 'Contoh: 3.000',
                       prefixIcon: Icons.add_card_rounded,
                       keyboardType: TextInputType.number,

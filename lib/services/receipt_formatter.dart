@@ -232,17 +232,20 @@ class ReceiptFormatter {
         writeColonRow('TUJUAN', record.accountNumber);
       }
       if (record.externalRef.isNotEmpty) {
-        writeColonRow('SN', record.externalRef);
+        writeColonRow(record.externalRefLabel, record.externalRef);
       }
     } else if (record.type == ReceiptType.tokenListrik) {
       if (record.accountNumber.isNotEmpty) {
         writeColonRow('METER', record.accountNumber);
       }
+      if (record.idpel.isNotEmpty) {
+        writeColonRow('IDPEL', record.idpel);
+      }
       if (record.customerName.isNotEmpty) {
         writeColonRow('NAMA', record.customerName);
       }
       if (record.kwhInfo.isNotEmpty) {
-        writeColonRow('TRF/DY', record.kwhInfo);
+        writeColonRow('TRF/DAYA', record.kwhInfo);
       }
       if (record.tokenCode.isNotEmpty) {
         out.writeln(line);
@@ -291,7 +294,7 @@ class ReceiptFormatter {
         writeColonRow('BL/TH', record.kwhInfo);
       }
       if (record.externalRef.isNotEmpty) {
-        writeColonRow('SN', record.externalRef);
+        writeColonRow(record.externalRefLabel, record.externalRef);
       }
       if (record.items.isNotEmpty) {
         out.writeln(line);
@@ -309,7 +312,13 @@ class ReceiptFormatter {
     }
 
     out.writeln(line);
-    out.writeln(_pairLine('NOMINAL', rupiah(record.amount), width));
+    out.writeln(
+      _pairLine(
+        record.type == ReceiptType.tokenListrik ? 'NOMINAL TOKEN' : 'NOMINAL',
+        rupiah(record.amount),
+        width,
+      ),
+    );
     if (settings.showAdmin) {
       out.writeln(_pairLine('ADMIN', rupiah(record.adminFee), width));
     }

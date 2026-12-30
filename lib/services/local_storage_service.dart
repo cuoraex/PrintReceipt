@@ -1,9 +1,39 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../models/receipt_record.dart';
+
+/// Top-level isolate helper that resizes a store logo (max 384px wide) and
+/// encodes it as a compact PNG Base64 string for offline backup files.
+String? _compressLogoToBase64(String logoPath) {
+  try {
+    final trimmed = logoPath.trim();
+    if (trimmed.isEmpty) return null;
+    final file = File(trimmed);
+    if (!file.existsSync()) return null;
+
+    final rawBytes = file.readAsBytesSync();
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) return null;
+
+    final resized = decoded.width > 384
+        ? img.copyResize(
+            decoded,
+            width: 384,
+            interpolation: img.Interpolation.average,
+          )
+        : decoded;
+    final pngBytes = img.encodePng(resized, level: 6);
+    return base64Encode(pngBytes);
+  } catch (_) {
+    return null;
+  }
+}
 
 /// Summary returned after restoring an offline JSON backup.
 class BackupImportResult {
@@ -21,7 +51,7 @@ class BackupImportResult {
 /// 100% offline local storage powered by SQLite (printreceipt.db).
 class LocalStorageService {
   static const _dbName = 'printreceipt.db';
-  static const _dbVersion = 4;
+  static const _dbVersion = 6;
 
   static const _tableReceipts = 'receipts';
   static const _tableSettings = 'settings';
@@ -53,8 +83,10 @@ class LocalStorageService {
             customer_name TEXT NOT NULL DEFAULT '',
             reference_number TEXT NOT NULL DEFAULT '',
             external_ref TEXT NOT NULL DEFAULT '',
+            external_ref_label TEXT NOT NULL DEFAULT 'SN',
             token_code TEXT NOT NULL DEFAULT '',
             kwh_info TEXT NOT NULL DEFAULT '',
+            idpel TEXT NOT NULL DEFAULT '',
             notes TEXT NOT NULL DEFAULT '',
             items_json TEXT NOT NULL DEFAULT '[]'
           )
@@ -126,6 +158,25 @@ class LocalStorageService {
           await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_receipts_type ON $_tableReceipts(type)',
           );
+        }
+        if (oldVersion < 5) {
+          final cols = await db.rawQuery('PRAGMA table_info($_tableReceipts)');
+          final hasLabel =
+              cols.any((c) => (c['name'] as String?) == 'external_ref_label');
+          if (!hasLabel) {
+            await db.execute(
+              "ALTER TABLE $_tableReceipts ADD COLUMN external_ref_label TEXT NOT NULL DEFAULT 'SN'",
+            );
+          }
+        }
+        if (oldVersion < 6) {
+          final cols = await db.rawQuery('PRAGMA table_info($_tableReceipts)');
+          final hasIdpel = cols.any((c) => (c['name'] as String?) == 'idpel');
+          if (!hasIdpel) {
+            await db.execute(
+              "ALTER TABLE $_tableReceipts ADD COLUMN idpel TEXT NOT NULL DEFAULT ''",
+            );
+          }
         }
       },
     );
@@ -282,17 +333,24 @@ class LocalStorageService {
     _db = null;
   }
 
-  /// Exports all receipts, products, and settings into a single offline JSON string.
+  /// Exports all receipts, products, settings, and an optional compressed
+  /// store logo into a single offline JSON string.
   Future<String> exportBackupJson() async {
     final receipts = await loadReceipts();
     final products = await loadProducts();
     final settings = await loadSettings();
 
+    String? logoBase64;
+    if (settings.logoPath.trim().isNotEmpty) {
+      logoBase64 = await compute(_compressLogoToBase64, settings.logoPath);
+    }
+
     final payload = <String, dynamic>{
       'app': 'PrintReceipt',
-      'backupVersion': 1,
+      'backupVersion': 2,
       'exportedAt': DateTime.now().toIso8601String(),
       'settings': settings.toJson(),
+      if (logoBase64 != null && logoBase64.isNotEmpty) 'logoBase64': logoBase64,
       'products': products
           .map(
             (p) => {
@@ -340,12 +398,34 @@ class LocalStorageService {
 
     final currentSettings = await loadSettings();
 
+    // Restore embedded compressed logo if present in the backup file.
+    String? restoredLogoPath;
+    final rawLogoBase64 = decoded['logoBase64'];
+    if (rawLogoBase64 is String && rawLogoBase64.trim().isNotEmpty) {
+      try {
+        final logoBytes = base64Decode(rawLogoBase64.trim());
+        final appDir = p.dirname(await getDatabasesPath());
+        final targetPath = p.join(appDir, 'store_logo_restored.png');
+        await File(targetPath).writeAsBytes(logoBytes, flush: true);
+        restoredLogoPath = targetPath;
+      } catch (_) {}
+    }
+
     await db.transaction((txn) async {
       final rawSettings = decoded['settings'];
       if (rawSettings is Map<String, dynamic>) {
         // Preserve this device's local SAF folder URI when restoring a backup
         // (especially when migrating from another phone).
-        final parsed = CounterSettings.fromJson(rawSettings).copyWith(
+        final rawParsed = CounterSettings.fromJson(rawSettings);
+        String effectiveLogoPath = restoredLogoPath ?? rawParsed.logoPath;
+        if (restoredLogoPath == null &&
+            effectiveLogoPath.isNotEmpty &&
+            !File(effectiveLogoPath).existsSync() &&
+            currentSettings.logoPath.isNotEmpty) {
+          effectiveLogoPath = currentSettings.logoPath;
+        }
+        final parsed = rawParsed.copyWith(
+          logoPath: effectiveLogoPath,
           autoBackupEnabled: currentSettings.autoBackupEnabled,
           autoBackupTreeUri: currentSettings.autoBackupTreeUri,
           autoBackupFolderLabel: currentSettings.autoBackupFolderLabel,
@@ -419,8 +499,10 @@ class LocalStorageService {
     'customer_name': record.customerName,
     'reference_number': record.referenceNumber,
     'external_ref': record.externalRef,
+    'external_ref_label': record.externalRefLabel,
     'token_code': record.tokenCode,
     'kwh_info': record.kwhInfo,
+    'idpel': record.idpel,
     'notes': record.notes,
     'items_json': jsonEncode(record.items.map((e) => e.toJson()).toList()),
   };
@@ -448,8 +530,12 @@ class LocalStorageService {
       customerName: row['customer_name'] as String? ?? '',
       referenceNumber: row['reference_number'] as String? ?? '',
       externalRef: row['external_ref'] as String? ?? '',
+      externalRefLabel: (row['external_ref_label'] as String?)?.isNotEmpty == true
+          ? (row['external_ref_label'] as String)
+          : 'SN',
       tokenCode: row['token_code'] as String? ?? '',
       kwhInfo: row['kwh_info'] as String? ?? '',
+      idpel: row['idpel'] as String? ?? '',
       notes: row['notes'] as String? ?? '',
       items: decodedItems
           .whereType<Map<String, dynamic>>()

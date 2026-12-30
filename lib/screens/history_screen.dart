@@ -19,6 +19,122 @@ class HistoryScreen extends StatefulWidget {
 class _HistoryScreenState extends State<HistoryScreen> {
   final _searchCtrl = TextEditingController();
   ReceiptType? _filterType;
+  String? _openSwipeId;
+  final Set<String> _selectedIds = {};
+
+  bool get _isSelecting => _selectedIds.isNotEmpty;
+
+  void _toggleSelection(String id) {
+    setState(() {
+      _openSwipeId = null;
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+      } else {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  void _exitSelection() {
+    setState(() => _selectedIds.clear());
+  }
+
+  List<ReceiptRecord> _filteredReceipts() {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    return widget.controller.receipts.where((r) {
+      if (_filterType != null && r.type != _filterType) return false;
+      if (query.isEmpty) return true;
+      return r.title.toLowerCase().contains(query) ||
+          r.subtitle.toLowerCase().contains(query) ||
+          r.referenceNumber.toLowerCase().contains(query) ||
+          r.externalRef.toLowerCase().contains(query) ||
+          r.provider.toLowerCase().contains(query);
+    }).toList();
+  }
+
+  void _toggleSelectAll() {
+    final filteredIds = _filteredReceipts().map((r) => r.id).toSet();
+    final allSelected =
+        filteredIds.isNotEmpty && filteredIds.every(_selectedIds.contains);
+    setState(() {
+      _openSwipeId = null;
+      if (allSelected) {
+        _selectedIds.removeAll(filteredIds);
+      } else {
+        _selectedIds.addAll(filteredIds);
+      }
+    });
+  }
+
+  Future<void> _confirmDeleteSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final count = _selectedIds.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text('Hapus $count Transaksi?'),
+        content: Text(
+          '$count transaksi terpilih akan dihapus permanen dari riwayat.',
+        ),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.surfaceContainer,
+                    foregroundColor: AppColors.ink,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Batal'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.isDark
+                        ? AppColors.errorContainer
+                        : const Color(0xFFC62828),
+                    foregroundColor: AppColors.isDark
+                        ? AppColors.error
+                        : Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('Hapus'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final idsToDelete = _selectedIds.toList();
+    setState(() {
+      _selectedIds.clear();
+      _openSwipeId = null;
+    });
+    for (final id in idsToDelete) {
+      await widget.controller.deleteReceipt(id);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$count transaksi dihapus.')),
+    );
+  }
 
   @override
   void dispose() {
@@ -26,9 +142,78 @@ class _HistoryScreenState extends State<HistoryScreen> {
     super.dispose();
   }
 
+  Future<void> _confirmDelete(ReceiptRecord record) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('Hapus Transaksi?'),
+        content: Text(
+          'Hapus "${record.title}" (${ReceiptFormatter.rupiah(record.total)}) dari riwayat?',
+        ),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.surfaceContainer,
+                    foregroundColor: AppColors.ink,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Batal'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.isDark
+                        ? AppColors.errorContainer
+                        : const Color(0xFFC62828),
+                    foregroundColor: AppColors.isDark
+                        ? AppColors.error
+                        : Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('Hapus'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _openSwipeId = null);
+    await widget.controller.deleteReceipt(record.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Transaksi dihapus.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Material3Background(
+    return PopScope(
+      canPop: !_isSelecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSelecting) {
+          _exitSelection();
+        }
+      },
+      child: Material3Background(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
@@ -36,16 +221,99 @@ class _HistoryScreenState extends State<HistoryScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: false,
+          leadingWidth: 56,
+          leading: _isSelecting
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: Center(
+                    child: M3Card(
+                      borderRadius: 999,
+                      padding: EdgeInsets.zero,
+                      color: AppColors.surfaceContainerLow,
+                      borderColor: AppColors.outline,
+                      onTap: _exitSelection,
+                      child: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              : const M3BackButton(),
           title: Text(
-            'Semua Riwayat',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink,
-              letterSpacing: -0.3,
-            ),
+            _isSelecting ? '${_selectedIds.length} Dipilih' : 'Semua Riwayat',
           ),
           centerTitle: true,
+          actions: [
+            if (_isSelecting) ...[
+              Builder(
+                builder: (_) {
+                  final filteredIds =
+                      _filteredReceipts().map((r) => r.id).toSet();
+                  final allSelected = filteredIds.isNotEmpty &&
+                      filteredIds.every(_selectedIds.contains);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Center(
+                      child: M3Card(
+                        borderRadius: 999,
+                        padding: EdgeInsets.zero,
+                        color: allSelected
+                            ? AppColors.limeContainer
+                            : AppColors.surfaceContainerLow,
+                        borderColor:
+                            allSelected ? AppColors.lime : AppColors.outline,
+                        onTap: _toggleSelectAll,
+                        child: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            allSelected
+                                ? Icons.deselect_rounded
+                                : Icons.select_all_rounded,
+                            size: 20,
+                            color: allSelected
+                                ? AppColors.secondary
+                                : AppColors.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Center(
+                  child: M3Card(
+                    borderRadius: 999,
+                    padding: EdgeInsets.zero,
+                    color: AppColors.isDark
+                        ? AppColors.errorContainer
+                        : const Color(0xFFB71C1C),
+                    borderColor: Colors.transparent,
+                    onTap: _confirmDeleteSelected,
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: AppColors.isDark
+                            ? AppColors.error
+                            : Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
         body: ListenableBuilder(
           listenable: widget.controller,
@@ -173,88 +441,151 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           separatorBuilder: (_, _) => const SizedBox(height: 3),
                           itemBuilder: (context, index) {
                             final record = filtered[index];
-                            return M3Card(
-                              customBorderRadius:
-                                  m3GroupBorderRadius(index, filtered.length),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              color: AppColors.surfaceContainerLow,
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  m3SlideRoute(
-                                    ReceiptPreviewScreen(
-                                      controller: widget.controller,
-                                      record: record,
-                                    ),
-                                  ),
-                                );
+                            final radius =
+                                m3GroupBorderRadius(index, filtered.length);
+                            final isOpen = !_isSelecting && _openSwipeId == record.id;
+                            final isSelected = _selectedIds.contains(record.id);
+                            return M3SwipeToRevealDelete(
+                              key: ValueKey(record.id),
+                              borderRadius: radius,
+                              isOpen: isOpen,
+                              enabled: !_isSelecting,
+                              onOpenChanged: (open) {
+                                setState(() {
+                                  if (open) {
+                                    _openSwipeId = record.id;
+                                  } else if (_openSwipeId == record.id) {
+                                    _openSwipeId = null;
+                                  }
+                                });
                               },
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 42,
-                                    height: 42,
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(14),
-                                      color: record.type.containerColor,
-                                    ),
-                                    child: Icon(record.type.icon, color: record.type.color, size: 21),
+                              onDelete: () => _confirmDelete(record),
+                              child: GestureDetector(
+                                onLongPress: () => _toggleSelection(record.id),
+                                child: M3Card(
+                                  customBorderRadius: radius,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                  color: isSelected
+                                      ? AppColors.limeContainer
+                                      : AppColors.surfaceContainerLow,
+                                  borderColor: isSelected
+                                      ? AppColors.lime
+                                      : null,
+                                  onTap: () {
+                                    if (_isSelecting) {
+                                      _toggleSelection(record.id);
+                                      return;
+                                    }
+                                    if (isOpen) {
+                                      setState(() => _openSwipeId = null);
+                                      return;
+                                    }
+                                    Navigator.of(context).push(
+                                      m3SlideRoute(
+                                        ReceiptPreviewScreen(
+                                          controller: widget.controller,
+                                          record: record,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Row(
+                                    children: [
+                                      if (_isSelecting) ...[
+                                        AnimatedContainer(
+                                          duration:
+                                              const Duration(milliseconds: 160),
+                                          width: 24,
+                                          height: 24,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: isSelected
+                                                ? AppColors.lime
+                                                : Colors.transparent,
+                                            border: Border.all(
+                                              color: isSelected
+                                                  ? AppColors.lime
+                                                  : AppColors.outline,
+                                              width: 1.8,
+                                            ),
+                                          ),
+                                          child: isSelected
+                                              ? Icon(
+                                                  Icons.check_rounded,
+                                                  size: 15,
+                                                  color: AppColors.onLime,
+                                                )
+                                              : null,
+                                        ),
+                                        const SizedBox(width: 10),
+                                      ],
+                                      Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(14),
+                                        color: record.type.containerColor,
+                                      ),
+                                      child: Icon(record.type.icon, color: record.type.color, size: 21),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            record.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w500,
+                                              color: AppColors.ink,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            record.referenceNumber.isNotEmpty
+                                                ? '${record.type.shortLabel} • ${record.referenceNumber} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}'
+                                                : '${record.type.shortLabel} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: AppColors.inkSubtle,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
                                       children: [
                                         Text(
-                                          record.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          ReceiptFormatter.rupiah(record.total),
                                           style: TextStyle(
-                                            fontSize: 14,
+                                            fontSize: 13.5,
                                             fontWeight: FontWeight.w500,
                                             color: AppColors.ink,
                                           ),
                                         ),
-                                        const SizedBox(height: 2),
                                         Text(
-                                          record.referenceNumber.isNotEmpty
-                                              ? '${record.type.shortLabel} • ${record.referenceNumber} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}'
-                                              : '${record.type.shortLabel} • ${ReceiptFormatter.dateTimeShort(record.createdAt)}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          '+${ReceiptFormatter.rupiah(record.adminFee, withSpace: false)}',
                                           style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: AppColors.inkSubtle,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w400,
+                                            color: AppColors.emerald,
                                           ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        ReceiptFormatter.rupiah(record.total),
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: AppColors.ink,
-                                        ),
-                                      ),
-                                      Text(
-                                        '+${ReceiptFormatter.rupiah(record.adminFee, withSpace: false)}',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w400,
-                                          color: AppColors.emerald,
-                                        ),
-                                      ),
                                     ],
                                   ),
-                                ],
+                                ),
                               ),
                             );
                           },
@@ -264,6 +595,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             );
           },
         ),
+      ),
       ),
     );
   }

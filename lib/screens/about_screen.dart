@@ -8,7 +8,7 @@ class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
 
   static const _browserChannel = MethodChannel('com.printreceipt/browser');
-  static const _appVersion = 'v1.0';
+  static const _appVersion = 'v1.1';
   static const _creatorName = 'Cuoraex';
   static const _releasesUrl =
       'https://github.com/cuoraex/PrintReceipt/releases';
@@ -267,19 +267,10 @@ class AboutScreen extends StatelessWidget {
           backgroundColor: Colors.transparent,
           elevation: 0,
           scrolledUnderElevation: 0,
-          leading: IconButton(
-            icon: Icon(Icons.arrow_back_rounded, color: AppColors.ink),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          title: Text(
-            'Tentang Aplikasi',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink,
-              letterSpacing: -0.3,
-            ),
-          ),
+          automaticallyImplyLeading: false,
+          leadingWidth: 56,
+          leading: const M3BackButton(),
+          title: const Text('Tentang Aplikasi'),
           centerTitle: true,
         ),
         body: ListView(
@@ -316,7 +307,7 @@ class AboutScreen extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     'Aplikasi cetak struk thermal Bluetooth 100% offline '
-                    'yang dirancang khusus untuk usaha konter dan Toko UMKM '
+                    'yang dirancang khusus untuk usaha Toko & UMKM '
                     'di Indonesia. Cepat, ringan, tanpa login, dan seluruh '
                     'data tersimpan aman di perangkat Anda.',
                     style: TextStyle(

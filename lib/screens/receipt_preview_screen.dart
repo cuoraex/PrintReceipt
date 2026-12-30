@@ -36,8 +36,29 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   late ReceiptRecord _record;
   late bool _saved;
   bool _isExportingImage = false;
+  bool _awaitingShareSave = false;
 
   int get _paperWidthMm => widget.controller.settings.paperWidthMm;
+
+  @override
+  void initState() {
+    super.initState();
+    _record = widget.record;
+    _saved = !widget.isNew;
+    _filesChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onShareTargetChosen' && _awaitingShareSave) {
+        _awaitingShareSave = false;
+        await _saveOrUpdate();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _awaitingShareSave = false;
+    _filesChannel.setMethodCallHandler(null);
+    super.dispose();
+  }
 
   Future<void> _shareAsImage() async {
     if (_isExportingImage) return;
@@ -45,7 +66,6 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     widget.controller.setSuppressResumeReconnect(true);
     setState(() => _isExportingImage = true);
     try {
-      await _saveOrUpdate();
       await WidgetsBinding.instance.endOfFrame;
       final boundary = _receiptBoundaryKey.currentContext?.findRenderObject()
           as RenderRepaintBoundary?;
@@ -64,6 +84,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
       );
       await file.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
 
+      _awaitingShareSave = true;
       await _filesChannel.invokeMethod<bool>(
         'shareImageFile',
         {
@@ -86,16 +107,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _record = widget.record;
-    _saved = !widget.isNew;
-  }
-
   Future<void> _saveOrUpdate() async {
     if (!_saved) {
       await widget.controller.addReceipt(_record);
+      await widget.controller.deductStockForReceipt(_record);
       if (mounted) {
         setState(() => _saved = true);
       }
@@ -104,13 +119,6 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     // Replace existing record cleanly in controller/SQLite
     await widget.controller.deleteReceipt(_record.id);
     await widget.controller.addReceipt(_record);
-  }
-
-  String _receiptText() {
-    final effectiveSettings = widget.controller.settings.copyWith(
-      paperWidthMm: _paperWidthMm,
-    );
-    return ReceiptFormatter.buildThermalText(_record, effectiveSettings);
   }
 
   void _updateRecord({
@@ -123,6 +131,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     int? adminFee,
     String? tokenCode,
     String? kwhInfo,
+    String? idpel,
     String? notes,
   }) {
     final nextProvider = provider ?? _record.provider;
@@ -138,6 +147,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
             : _record.adminFee);
     final nextToken = tokenCode ?? _record.tokenCode;
     final nextKwh = kwhInfo ?? _record.kwhInfo;
+    final nextIdpel = idpel ?? _record.idpel;
     final nextNotes = notes ?? _record.notes;
 
     final labelProvider = nextProvider.isNotEmpty
@@ -161,8 +171,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
         customerName: nextCustomer,
         referenceNumber: nextRef,
         externalRef: nextExternalRef,
+        externalRefLabel: _record.externalRefLabel,
         tokenCode: nextToken,
         kwhInfo: nextKwh,
+        idpel: nextIdpel,
         notes: nextNotes,
         items: _record.items,
       );
@@ -298,6 +310,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   Widget build(BuildContext context) {
     final record = _record;
     final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Material3Background(
       child: Scaffold(
@@ -307,15 +320,9 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: false,
-          title: Text(
-            'Preview Struk',
-            style: TextStyle(
-              fontSize: 23.4,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink,
-              letterSpacing: -0.4,
-            ),
-          ),
+          leadingWidth: 56,
+          leading: const M3BackButton(),
+          title: const Text('Preview Struk'),
           centerTitle: true,
         ),
         body: ListenableBuilder(
@@ -418,44 +425,36 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                   _DividerLine(style: monoStyle),
 
                                   if (record.type == ReceiptType.transfer) ...[
-                                    _ReceiptRow(
-                                      label: 'BANK',
-                                      value: record.provider.isEmpty
-                                          ? 'Isi bank'
-                                          : record.provider,
-                                      rawValue: record.provider,
-                                      isPlaceholder: record.provider.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(provider: v),
-                                    ),
-                                    _ReceiptRow(
-                                      label: 'NAMA',
-                                      value: record.customerName.isEmpty
-                                          ? 'Isi nama'
-                                          : record.customerName,
-                                      rawValue: record.customerName,
-                                      isPlaceholder:
-                                          record.customerName.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(customerName: v),
-                                    ),
-                                    _ReceiptRow(
-                                      label: 'TUJUAN',
-                                      value: record.accountNumber.isEmpty
-                                          ? 'Isi nomor'
-                                          : record.accountNumber,
-                                      rawValue: record.accountNumber,
-                                      isPlaceholder:
-                                          record.accountNumber.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(accountNumber: v),
-                                    ),
-                                    if (record.externalRef.isNotEmpty)
+                                    if (record.provider.trim().isNotEmpty)
                                       _ReceiptRow(
-                                        label: 'SN',
+                                        label: 'BANK',
+                                        value: record.provider,
+                                        rawValue: record.provider,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(provider: v),
+                                      ),
+                                    if (record.customerName.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'NAMA',
+                                        value: record.customerName,
+                                        rawValue: record.customerName,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(customerName: v),
+                                      ),
+                                    if (record.accountNumber.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'TUJUAN',
+                                        value: record.accountNumber,
+                                        rawValue: record.accountNumber,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(accountNumber: v),
+                                      ),
+                                    if (record.externalRef.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: record.externalRefLabel,
                                         value: record.externalRef,
                                         rawValue: record.externalRef,
                                         style: monoStyle,
@@ -464,81 +463,79 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                       ),
                                   ] else if (record.type ==
                                       ReceiptType.tokenListrik) ...[
-                                    _ReceiptRow(
-                                      label: 'METER',
-                                      value: record.accountNumber.isEmpty
-                                          ? 'Isi ID meter'
-                                          : record.accountNumber,
-                                      rawValue: record.accountNumber,
-                                      isPlaceholder:
-                                          record.accountNumber.isEmpty,
-                                      numericOnly: true,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(accountNumber: v),
-                                    ),
-                                    _ReceiptRow(
-                                      label: 'NAMA',
-                                      value: record.customerName.isEmpty
-                                          ? 'Isi nama'
-                                          : record.customerName,
-                                      rawValue: record.customerName,
-                                      isPlaceholder:
-                                          record.customerName.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(customerName: v),
-                                    ),
-                                    _ReceiptRow(
-                                      label: 'TRF/DY',
-                                      value: record.kwhInfo.isEmpty
-                                          ? 'Isi daya/kWh'
-                                          : record.kwhInfo,
-                                      rawValue: record.kwhInfo,
-                                      isPlaceholder: record.kwhInfo.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) => _updateRecord(kwhInfo: v),
-                                    ),
-                                    _DividerLine(style: monoStyle),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 4,
-                                      ),
-                                      child: _InlineBoxEditor(
-                                        displayText: record.tokenCode.isEmpty
-                                            ? 'Ketuk isi token'
-                                            : _formatTokenTwoLines(
-                                                record.tokenCode,
-                                              ),
-                                        rawValue: record.tokenCode,
-                                        isPlaceholder: record.tokenCode.isEmpty,
+                                    if (record.accountNumber.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'METER',
+                                        value: record.accountNumber,
+                                        rawValue: record.accountNumber,
                                         numericOnly: true,
-                                        textAlign: TextAlign.center,
-                                        style: monoStyle.copyWith(
-                                          fontSize: is80 ? 28 : 29,
-                                          fontWeight: FontWeight.w700,
-                                          height: 1.35,
-                                          letterSpacing: 0.6,
-                                        ),
+                                        style: monoStyle,
                                         onSave: (v) =>
-                                            _updateRecord(tokenCode: v),
+                                            _updateRecord(accountNumber: v),
                                       ),
-                                    ),
+                                    if (record.idpel.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'IDPEL',
+                                        value: record.idpel,
+                                        rawValue: record.idpel,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(idpel: v),
+                                      ),
+                                    if (record.customerName.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'NAMA',
+                                        value: record.customerName,
+                                        rawValue: record.customerName,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(customerName: v),
+                                      ),
+                                    if (record.kwhInfo.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'TRF/DAYA',
+                                        value: record.kwhInfo,
+                                        rawValue: record.kwhInfo,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(kwhInfo: v),
+                                      ),
+                                    if (record.tokenCode.trim().isNotEmpty) ...[
+                                      _DividerLine(style: monoStyle),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 4,
+                                        ),
+                                        child: _InlineBoxEditor(
+                                          displayText: _formatTokenTwoLines(
+                                            record.tokenCode,
+                                          ),
+                                          rawValue: record.tokenCode,
+                                          numericOnly: true,
+                                          textAlign: TextAlign.center,
+                                          style: monoStyle.copyWith(
+                                            fontSize: is80 ? 28 : 29,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.35,
+                                            letterSpacing: 0.6,
+                                          ),
+                                          onSave: (v) =>
+                                              _updateRecord(tokenCode: v),
+                                        ),
+                                      ),
+                                    ],
                                   ] else if (record.type ==
                                       ReceiptType.penjualan) ...[
-                                    _ReceiptRow(
-                                      label: 'PEMBELI',
-                                      value: record.customerName.isEmpty
-                                          ? 'Umum'
-                                          : record.customerName,
-                                      rawValue: record.customerName,
-                                      isPlaceholder:
-                                          record.customerName.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(customerName: v),
-                                    ),
-                                    if (record.accountNumber.isNotEmpty)
+                                    if (record.customerName.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'PEMBELI',
+                                        value: record.customerName,
+                                        rawValue: record.customerName,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(customerName: v),
+                                      ),
+                                    if (record.accountNumber.trim().isNotEmpty)
                                       _ReceiptRow(
                                         label: 'NO. HP',
                                         value: record.accountNumber,
@@ -547,7 +544,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                         onSave: (v) =>
                                             _updateRecord(accountNumber: v),
                                       ),
-                                    if (record.kwhInfo.isNotEmpty)
+                                    if (record.kwhInfo.trim().isNotEmpty)
                                       _ReceiptRow(
                                         label: 'MEJA',
                                         value: record.kwhInfo,
@@ -599,42 +596,34 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                         ),
                                     ],
                                   ] else ...[
-                                    _ReceiptRow(
-                                      label: 'LAYANAN',
-                                      value: record.provider.isEmpty
-                                          ? 'Isi layanan'
-                                          : record.provider,
-                                      rawValue: record.provider,
-                                      isPlaceholder: record.provider.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(provider: v),
-                                    ),
-                                    _ReceiptRow(
-                                      label: 'NAMA',
-                                      value: record.customerName.isEmpty
-                                          ? 'Isi nama'
-                                          : record.customerName,
-                                      rawValue: record.customerName,
-                                      isPlaceholder:
-                                          record.customerName.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(customerName: v),
-                                    ),
-                                    _ReceiptRow(
-                                      label: 'IDPEL',
-                                      value: record.accountNumber.isEmpty
-                                          ? 'Isi IDPEL'
-                                          : record.accountNumber,
-                                      rawValue: record.accountNumber,
-                                      isPlaceholder:
-                                          record.accountNumber.isEmpty,
-                                      style: monoStyle,
-                                      onSave: (v) =>
-                                          _updateRecord(accountNumber: v),
-                                    ),
-                                    if (record.kwhInfo.isNotEmpty)
+                                    if (record.provider.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'LAYANAN',
+                                        value: record.provider,
+                                        rawValue: record.provider,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(provider: v),
+                                      ),
+                                    if (record.customerName.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'NAMA',
+                                        value: record.customerName,
+                                        rawValue: record.customerName,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(customerName: v),
+                                      ),
+                                    if (record.accountNumber.trim().isNotEmpty)
+                                      _ReceiptRow(
+                                        label: 'IDPEL',
+                                        value: record.accountNumber,
+                                        rawValue: record.accountNumber,
+                                        style: monoStyle,
+                                        onSave: (v) =>
+                                            _updateRecord(accountNumber: v),
+                                      ),
+                                    if (record.kwhInfo.trim().isNotEmpty)
                                       _ReceiptRow(
                                         label: 'BL/TH',
                                         value: record.kwhInfo,
@@ -643,9 +632,9 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                                         onSave: (v) =>
                                             _updateRecord(kwhInfo: v),
                                       ),
-                                    if (record.externalRef.isNotEmpty)
+                                    if (record.externalRef.trim().isNotEmpty)
                                       _ReceiptRow(
-                                        label: 'SN',
+                                        label: record.externalRefLabel,
                                         value: record.externalRef,
                                         rawValue: record.externalRef,
                                         style: monoStyle,
@@ -656,7 +645,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
 
                                   _DividerLine(style: monoStyle),
                                   _ReceiptRow(
-                                    label: 'NOMINAL',
+                                    label: record.type ==
+                                            ReceiptType.tokenListrik
+                                        ? 'NOM. TOKEN'
+                                        : 'NOMINAL',
                                     value: ReceiptFormatter.rupiah(
                                       record.amount,
                                     ),
@@ -821,12 +813,25 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                   ],
                 ),
 
-              // Floating bottom action buttons (no divider line, no background)
+              // Floating bottom action buttons — smoothly slide away while
+              // keyboard is open and slide back up when dismissed.
               Positioned(
                 left: 18,
                 right: 18,
                 bottom: bottomSafe > 0 ? bottomSafe + 10 : 16,
-                child: Row(
+                child: IgnorePointer(
+                  ignoring: isKeyboardOpen,
+                  child: AnimatedSlide(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    offset: isKeyboardOpen
+                        ? const Offset(0, 1.4)
+                        : Offset.zero,
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      opacity: isKeyboardOpen ? 0.0 : 1.0,
+                      child: Row(
                   children: [
                     if (_saved && !widget.isNew) ...[
                       M3Card(
@@ -863,6 +868,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                         icon: Icons.print_rounded,
                         color: AppColors.lime,
                         foregroundColor: AppColors.onLime,
+                        borderColor: AppColors.outline,
                         onPressed: _handlePrint,
                       ),
                     ),
@@ -913,7 +919,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                         ),
                       ),
                     ),
-                  ],
+                      ],
+                    ),
+                  ),
+                ),
                 ),
               ),
             ],
@@ -981,7 +990,6 @@ class _ReceiptRow extends StatelessWidget {
     required this.value,
     required this.style,
     this.rawValue,
-    this.isPlaceholder = false,
     this.numericOnly = false,
     this.alignRight = false,
     this.onSave,
@@ -991,7 +999,6 @@ class _ReceiptRow extends StatelessWidget {
   final String value;
   final String? rawValue;
   final TextStyle style;
-  final bool isPlaceholder;
   final bool numericOnly;
   final bool alignRight;
   final ValueChanged<String>? onSave;
@@ -1005,16 +1012,16 @@ class _ReceiptRow extends StatelessWidget {
         children: [
           if (!alignRight) ...[
             SizedBox(
-              width: 62,
+              width: 76,
               child: Text(label, style: style),
             ),
             Text(': ', style: style),
           ] else ...[
             SizedBox(
-              width: 62,
+              width: 96,
               child: Text(label, style: style),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 8),
           ],
           Expanded(
             child: onSave == null
@@ -1026,7 +1033,7 @@ class _ReceiptRow extends StatelessWidget {
                 : _InlineBoxEditor(
                     displayText: value,
                     rawValue: rawValue ?? value,
-                    isPlaceholder: isPlaceholder,
+                    isPlaceholder: false,
                     numericOnly: numericOnly,
                     textAlign: alignRight ? TextAlign.right : TextAlign.left,
                     style: style,
@@ -1115,7 +1122,18 @@ class _InlineBoxEditorState extends State<_InlineBoxEditor> {
     _ctrl.selection = TextSelection.collapsed(offset: _ctrl.text.length);
     setState(() => _editing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
+      if (!mounted) return;
+      _focus.requestFocus();
+      // Scroll the receipt smoothly upward after keyboard inset animates in.
+      Future<void>.delayed(const Duration(milliseconds: 220), () {
+        if (!mounted || !_editing) return;
+        Scrollable.ensureVisible(
+          context,
+          alignment: 0.35,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      });
     });
   }
 
@@ -1149,6 +1167,7 @@ class _InlineBoxEditorState extends State<_InlineBoxEditor> {
         child: TextField(
           controller: _ctrl,
           focusNode: _focus,
+          scrollPadding: const EdgeInsets.only(bottom: 120),
           textAlign: widget.textAlign,
           keyboardType:
               widget.numericOnly ? TextInputType.number : TextInputType.text,
@@ -1331,7 +1350,7 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
                     fontWeight: FontWeight.w600,
                     color: AppColors.isDark
                         ? AppColors.lime
-                        : AppColors.secondary,
+                        : AppColors.outline,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -1348,10 +1367,10 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
                 ),
                 Expanded(
                   child: Slider(
-                    value: _logoSize,
+                    value: _logoSize.clamp(0.5, 1.5),
                     min: 0.5,
-                    max: 1.6,
-                    divisions: 11,
+                    max: 1.5,
+                    divisions: 10,
                     onChanged: (v) {
                       setState(() => _logoSize = v);
                       widget.controller.updateSettings(
@@ -1398,7 +1417,7 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
             const SizedBox(height: 10),
             M3TextField(
               controller: _nameCtrl,
-              label: 'Nama Toko / Konter',
+              label: 'Nama Toko',
               prefixIcon: Icons.badge_outlined,
             ),
             const SizedBox(height: 10),
@@ -1448,11 +1467,6 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
               listenable: widget.controller,
               builder: (context, _) {
                 final s = widget.controller.settings;
-                final subtitle = !s.showAdmin
-                    ? 'Disembunyikan di struk'
-                    : s.adminFeeMode == AdminFeeMode.dynamic
-                        ? 'Admin Dinamis • ${s.adminFeeTiers.length} rentang'
-                        : 'Admin Tetap';
                 return M3Card(
                   borderRadius: 18,
                   padding: const EdgeInsets.symmetric(
@@ -1484,27 +1498,24 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Biaya Admin',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.ink,
-                              ),
-                            ),
-                            Text(
-                              subtitle,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: AppColors.inkMuted,
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          'Ubah Biaya Admin',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.ink,
+                          ),
                         ),
                       ),
+                      Switch(
+                        value: s.showAdmin,
+                        onChanged: (v) async {
+                          await widget.controller.updateSettings(
+                            s.copyWith(showAdmin: v),
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 2),
                       Icon(
                         Icons.chevron_right_rounded,
                         color: AppColors.inkSubtle,
@@ -1533,18 +1544,16 @@ class _HeaderSettingsSheetState extends State<_HeaderSettingsSheet> {
 class _DividerLine extends StatelessWidget {
   const _DividerLine({
     required this.style,
-    this.doubleLine = false,
   });
 
   final TextStyle style;
-  final bool doubleLine;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Text(
-        (doubleLine ? '=' : '-') * 60,
+        '-' * 60,
         maxLines: 1,
         overflow: TextOverflow.clip,
         style: style.copyWith(color: AppColors.inkSubtle),

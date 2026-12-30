@@ -17,6 +17,119 @@ class ProductsScreen extends StatefulWidget {
 
 class _ProductsScreenState extends State<ProductsScreen> {
   final _searchCtrl = TextEditingController();
+  String? _openSwipeId;
+  final Set<String> _selectedIds = {};
+
+  bool get _isSelecting => _selectedIds.isNotEmpty;
+
+  void _toggleSelection(String id) {
+    setState(() {
+      _openSwipeId = null;
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+      } else {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  void _exitSelection() {
+    setState(() => _selectedIds.clear());
+  }
+
+  void _toggleSelectAll(List<ProductItem> filtered) {
+    final filteredIds = filtered.map((p) => p.id).toSet();
+    final allSelected =
+        filteredIds.isNotEmpty && filteredIds.every(_selectedIds.contains);
+    setState(() {
+      _openSwipeId = null;
+      if (allSelected) {
+        _selectedIds.removeAll(filteredIds);
+      } else {
+        _selectedIds.addAll(filteredIds);
+      }
+    });
+  }
+
+  Future<void> _confirmDeleteSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final count = _selectedIds.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: AppColors.outlineVariant),
+        ),
+        icon: const Icon(
+          Icons.warning_amber_rounded,
+          color: Color(0xFFC62828),
+          size: 32,
+        ),
+        title: Text(
+          'Hapus $count Produk?',
+          style: TextStyle(color: AppColors.ink),
+        ),
+        content: Text(
+          '$count produk terpilih akan dihapus permanen dari daftar.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.inkMuted),
+        ),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.surfaceContainer,
+                    foregroundColor: AppColors.ink,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Batal'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFC62828),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('Hapus'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final idsToDelete = _selectedIds.toList();
+    setState(() {
+      _selectedIds.clear();
+      _openSwipeId = null;
+    });
+    for (final id in idsToDelete) {
+      await widget.controller.deleteProduct(id);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$count produk dihapus.')),
+    );
+  }
 
   @override
   void dispose() {
@@ -121,34 +234,128 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 .where((p) => p.name.toLowerCase().contains(query))
                 .toList();
 
-        return ListView(
+        return PopScope(
+          canPop: !_isSelecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _isSelecting) {
+              _exitSelection();
+            }
+          },
+          child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 114),
           children: [
-            Text(
-              'Produk',
-              style: TextStyle(
-                fontSize: 42,
-                fontWeight: FontWeight.w700,
-                color: AppColors.ink,
-                letterSpacing: -0.9,
-                height: 1.05,
+            if (_isSelecting)
+              Row(
+                children: [
+                  M3Card(
+                    borderRadius: 999,
+                    padding: EdgeInsets.zero,
+                    color: AppColors.surfaceContainerLow,
+                    borderColor: AppColors.outline,
+                    onTap: _exitSelection,
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 20,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '${_selectedIds.length} Dipilih',
+                      style: TextStyle(
+                        fontSize: 23.4,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                  Builder(
+                    builder: (_) {
+                      final filteredIds = filtered.map((p) => p.id).toSet();
+                      final allSelected = filteredIds.isNotEmpty &&
+                          filteredIds.every(_selectedIds.contains);
+                      return M3Card(
+                        borderRadius: 999,
+                        padding: EdgeInsets.zero,
+                        color: allSelected
+                            ? AppColors.limeContainer
+                            : AppColors.surfaceContainerLow,
+                        borderColor:
+                            allSelected ? AppColors.lime : AppColors.outline,
+                        onTap: () => _toggleSelectAll(filtered),
+                        child: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            allSelected
+                                ? Icons.deselect_rounded
+                                : Icons.select_all_rounded,
+                            size: 20,
+                            color: allSelected
+                                ? AppColors.secondary
+                                : AppColors.ink,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  M3Card(
+                    borderRadius: 999,
+                    padding: EdgeInsets.zero,
+                    color: AppColors.isDark
+                        ? AppColors.errorContainer
+                        : const Color(0xFFB71C1C),
+                    borderColor: Colors.transparent,
+                    onTap: _confirmDeleteSelected,
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: AppColors.isDark
+                            ? AppColors.error
+                            : Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else ...[
+              Text(
+                'Produk',
+                style: TextStyle(
+                  fontSize: 42,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.ink,
+                  letterSpacing: -0.9,
+                  height: 1.05,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Kelola daftar produk & harga.',
-              style: TextStyle(
-                fontSize: 13,
-                color: AppColors.inkSubtle,
+              const SizedBox(height: 4),
+              Text(
+                'Kelola daftar produk & harga.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.inkSubtle,
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 24),
 
             M3FilledButton(
               label: 'Tambah Produk',
               icon: Icons.add_rounded,
-              color: AppColors.lime,
-              foregroundColor: AppColors.onLime,
+              color: AppColors.isDark ? AppColors.lime : AppColors.darkCard,
+              foregroundColor:
+                  AppColors.isDark ? AppColors.onLime : Colors.white,
+              borderColor: AppColors.isDark ? AppColors.outline : null,
               onPressed: () => _openProductSheet(),
             ),
             const SizedBox(height: 16),
@@ -215,92 +422,165 @@ class _ProductsScreenState extends State<ProductsScreen> {
               Column(
                 children: List.generate(filtered.length, (i) {
                   final product = filtered[i];
+                  final radius = m3GroupBorderRadius(i, filtered.length);
+                  final isOpen = !_isSelecting && _openSwipeId == product.id;
+                  final isSelected = _selectedIds.contains(product.id);
                   return Padding(
                     padding: EdgeInsets.only(
                       bottom: i == filtered.length - 1 ? 0 : 4,
                     ),
-                    child: M3Card(
-                      customBorderRadius:
-                          m3GroupBorderRadius(i, filtered.length),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      color: AppColors.surfaceContainerLow,
-                      borderColor:
-                          AppColors.isDark ? AppColors.outlineVariant : null,
-                      onTap: () => _openProductSheet(existing: product),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(13),
-                              color: AppColors.limeContainer,
-                            ),
-                            child: Icon(
-                              Icons.inventory_2_outlined,
-                              color: AppColors.secondary,
-                              size: 20,
-                            ),
+                    child: M3SwipeToRevealDelete(
+                      key: ValueKey(product.id),
+                      borderRadius: radius,
+                      isOpen: isOpen,
+                      enabled: !_isSelecting,
+                      onOpenChanged: (open) {
+                        setState(() {
+                          if (open) {
+                            _openSwipeId = product.id;
+                          } else if (_openSwipeId == product.id) {
+                            _openSwipeId = null;
+                          }
+                        });
+                      },
+                      onDelete: () {
+                        setState(() => _openSwipeId = null);
+                        _confirmDelete(product);
+                      },
+                      child: GestureDetector(
+                        onLongPress: () => _toggleSelection(product.id),
+                        child: M3Card(
+                          customBorderRadius: radius,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  product.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14.2,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.ink,
+                          color: isSelected
+                              ? AppColors.limeContainer
+                              : AppColors.surfaceContainerLow,
+                          borderColor: isSelected
+                              ? AppColors.lime
+                              : (AppColors.isDark
+                                  ? AppColors.outlineVariant
+                                  : null),
+                          onTap: () {
+                            if (_isSelecting) {
+                              _toggleSelection(product.id);
+                              return;
+                            }
+                            if (isOpen) {
+                              setState(() => _openSwipeId = null);
+                              return;
+                            }
+                            _openProductSheet(existing: product);
+                          },
+                          child: Row(
+                            children: [
+                              if (_isSelecting) ...[
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: isSelected
+                                        ? AppColors.lime
+                                        : Colors.transparent,
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? AppColors.lime
+                                          : AppColors.outline,
+                                      width: 1.8,
+                                    ),
                                   ),
+                                  child: isSelected
+                                      ? Icon(
+                                          Icons.check_rounded,
+                                          size: 15,
+                                          color: AppColors.onLime,
+                                        )
+                                      : null,
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  ReceiptFormatter.rupiah(product.price),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.inkSubtle,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
+                                const SizedBox(width: 10),
                               ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          M3Card(
-                            borderRadius: 999,
-                            padding: EdgeInsets.zero,
-                            color: AppColors.isDark
-                                ? AppColors.errorContainer
-                                : const Color(0xFFFBD5D5),
-                            onTap: () => _confirmDelete(product),
-                            child: SizedBox(
-                              width: 36,
-                              height: 36,
+                              Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(13),
+                                color: AppColors.limeContainer,
+                              ),
                               child: Icon(
-                                Icons.delete_outline_rounded,
-                                size: 19,
-                                color: AppColors.isDark
-                                    ? AppColors.error
-                                    : const Color(0xFFA61414),
+                                Icons.inventory_2_outlined,
+                                color: AppColors.secondary,
+                                size: 20,
                               ),
                             ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    product.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14.2,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    ReceiptFormatter.rupiah(product.price),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.inkSubtle,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(999),
+                                color: product.qty > 0
+                                    ? AppColors.limeContainer
+                                    : AppColors.surfaceContainer,
+                              ),
+                              child: Text(
+                                'Stok ${ReceiptFormatter.formatDigits(product.qty)}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: product.qty > 0
+                                      ? AppColors.secondary
+                                      : AppColors.inkMuted,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   );
                 }),
               ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -323,6 +603,7 @@ class _ProductFormSheet extends StatefulWidget {
 class _ProductFormSheetState extends State<_ProductFormSheet> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _priceCtrl;
+  late final TextEditingController _qtyCtrl;
 
   @override
   void initState() {
@@ -334,12 +615,16 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
           ? ReceiptFormatter.formatDigits(e.price)
           : '',
     );
+    _qtyCtrl = TextEditingController(
+      text: e != null && e.qty > 0 ? ReceiptFormatter.formatDigits(e.qty) : '',
+    );
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _priceCtrl.dispose();
+    _qtyCtrl.dispose();
     super.dispose();
   }
 
@@ -353,6 +638,7 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
     }
 
     final price = ReceiptFormatter.parseDigits(_priceCtrl.text);
+    final qty = ReceiptFormatter.parseDigits(_qtyCtrl.text);
 
     FocusManager.instance.primaryFocus?.unfocus();
     final product = ProductItem(
@@ -360,7 +646,7 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
           DateTime.now().microsecondsSinceEpoch.toString(),
       name: name,
       price: price,
-      qty: 0,
+      qty: qty,
     );
     Navigator.of(context).pop();
     await widget.controller.saveProduct(product);
@@ -430,6 +716,15 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
               label: 'Harga (Rp.)',
               hint: '0',
               prefixIcon: Icons.payments_outlined,
+              keyboardType: TextInputType.number,
+              inputFormatters: const [ThousandsDotInputFormatter()],
+            ),
+            const SizedBox(height: 12),
+            M3TextField(
+              controller: _qtyCtrl,
+              label: 'Stok (Opsional)',
+              hint: '0',
+              prefixIcon: Icons.layers_outlined,
               keyboardType: TextInputType.number,
               inputFormatters: const [ThousandsDotInputFormatter()],
             ),

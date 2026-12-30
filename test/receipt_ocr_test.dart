@@ -52,7 +52,7 @@ No. Referensi 6001205500281923284
       expect(result.customerName, 'DNID ABDXX HRIX');
       expect(result.accountNumber, '6281210808255');
       expect(result.amount, 100000);
-      expect(result.referenceNumber, 'UWSRFEEHG65IN4CM1M3JEDCNEFH4E');
+      expect(result.referenceNumber, '6001205500281923284');
     });
 
     test('GoPay -> BCA with O->0 OCR confusion in account number', () {
@@ -200,7 +200,7 @@ No. Referensi 10465157681
       expect(result.customerName, 'NIRWAN NURJAMAN');
       expect(result.accountNumber, '0126092504100');
       expect(result.amount, 100000);
-      expect(result.referenceNumber, 'UWSVBGVWHMPNHL2WRHM3PGQC5HCSU');
+      expect(result.referenceNumber, '10465157681');
     });
 
     test('ShopeePay -> BCA with garbled logo prefix (ncA)', () {
@@ -226,7 +226,7 @@ No. Referensi 10443683020
       expect(result.customerName, 'JULIANA GANDA SAPUTRA');
       expect(result.accountNumber, '2630931315');
       expect(result.amount, 500000);
-      expect(result.referenceNumber, 'UWSYZOJKTUUTZWUOYJ2MZGDFS15ZY');
+      expect(result.referenceNumber, '10443683020');
     });
 
     test('ShopeePay -> BRI with garbled logo prefix (BBBRI)', () {
@@ -252,7 +252,7 @@ No. Referensi 10440086296
       expect(result.customerName, 'YUDA');
       expect(result.accountNumber, '444601012804507');
       expect(result.amount, 648000);
-      expect(result.referenceNumber, 'UWS1JPFVXYDSVOPMHZEU3CZVWO5Z1Y');
+      expect(result.referenceNumber, '10440086296');
     });
 
     test('ShopeePay -> GoPay with wrapped name & Transaksi SN', () {
@@ -280,7 +280,7 @@ No. Referensi 6000205501542577915
       expect(result.customerName, 'GOPAY TOPU-RXXX NXXXXXXX');
       expect(result.accountNumber, '6282115598939');
       expect(result.amount, 175000);
-      expect(result.referenceNumber, 'UWS5YLIPWNSSGI3K52SFY6FAV6DAY');
+      expect(result.referenceNumber, '6000205501542577915');
     });
 
     test('myBCA QRIS payment', () {
@@ -478,7 +478,8 @@ No. Pesanan 2797751218256520514 SALIN
       expect(result.provider, 'PLN Prabayar');
       expect(result.tokenCode, '53023052477723977231');
       expect(result.customerName, 'RISA MURSITA');
-      expect(result.accountNumber, '535312271708');
+      expect(result.accountNumber, '14400594223');
+      expect(result.idpel, '535312271708');
       expect(result.kwhInfo, 'R1 / 450 VA');
       expect(result.referenceNumber, '2797751218256520514');
     });
@@ -653,6 +654,8 @@ BUKALAPAK - A2
       expect(result.provider, 'PLN Prabayar');
       expect(result.tokenCode, '12853253949107264926');
       expect(result.customerName, 'AYI');
+      expect(result.accountNumber, '56224719379');
+      expect(result.idpel, '535311801300');
       expect(result.kwhInfo, contains('R1/450 VA'));
       expect(result.kwhInfo, contains('45,5 KWh'));
       expect(result.amount, 24000);
@@ -803,6 +806,35 @@ Keterangan Transaksi
       expect(result.accountNumber, '1220009928502');
       expect(result.amount, 2400000);
       expect(result.referenceNumber, '2302011122589390259');
+    });
+
+    test('OVO transfer receipt', () {
+      const raw = '''
+Transaksi Berhasil
+Rp200.000
+OVO
+IMAS CICAH
+Nominal Transfer Rp200.000
+Pesan
+-
+Detail Transaksi
+OVO Cash Terpakai Rp200.000
+Tanggal 04 Aug 2026
+Waktu 18:04
+No. Referensi p01-260804-c6fbabd7-96...
+Nominal Transfer Rp200.000
+Total Rp200.000
+PT. Visionet Internasional
+NPWP: 01.654.600.4-063.000
+No. Seri Faktur:
+p01-260804-c6fbabd7-96d9-4fdc-998e-697cdc0069f0
+''';
+      final result = ocr.parseText(raw, ReceiptType.transfer);
+      expect(result.sourceApp, OcrSourceApp.ovo);
+      expect(result.provider, 'OVO');
+      expect(result.customerName, 'IMAS CICAH');
+      expect(result.amount, 200000);
+      expect(result.referenceNumber, 'p01-260804-c6fbabd7-96d9-4fdc-998e-697cdc0069f0');
     });
 
     test('Tagihan PLN Pascabayar', () {

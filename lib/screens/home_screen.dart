@@ -44,6 +44,20 @@ class _HomeScreenState extends State<HomeScreen> {
       final parsed = await _ocrService.parseImageFile(imagePath, type);
       if (!mounted) return;
 
+      final duplicate =
+          controller.findDuplicateByExternalRef(parsed.referenceNumber);
+      if (duplicate != null) {
+        setState(() => _isScanning = false);
+        final proceed = await showDuplicateReceiptDialog(
+          this.context,
+          existingDate: ReceiptFormatter.dateTimeFull(duplicate.createdAt),
+          existingTitle: duplicate.title,
+          existingAmount: ReceiptFormatter.rupiah(duplicate.total),
+          externalRef: parsed.referenceNumber,
+        );
+        if (!proceed || !mounted) return;
+      }
+
       final record = _buildRecordFromParsed(parsed, type);
 
       Navigator.of(this.context).push(
@@ -109,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return ReceiptRecord(
       id: now.microsecondsSinceEpoch.toString(),
       type: type,
-      createdAt: now,
+      createdAt: parsed.transactionDate ?? now,
       title: title,
       subtitle: parsed.accountNumber.isNotEmpty ? parsed.accountNumber : ref,
       amount: parsed.amount,
@@ -119,8 +133,10 @@ class _HomeScreenState extends State<HomeScreen> {
       customerName: parsed.customerName,
       referenceNumber: ref,
       externalRef: parsed.referenceNumber,
+      externalRefLabel: parsed.referenceLabel,
       tokenCode: parsed.tokenCode,
       kwhInfo: parsed.kwhInfo,
+      idpel: parsed.idpel,
       notes: parsed.notes,
     );
   }
@@ -254,100 +270,103 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 3),
 
             // Joined split action row: Cetak Bukti Transfer + Cetak Struk Terjual
-            Row(
-              children: [
-                Expanded(
-                  child: M3Card(
-                    customBorderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(6),
-                      topRight: Radius.circular(6),
-                      bottomLeft: Radius.circular(28),
-                      bottomRight: Radius.circular(6),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 16,
-                      horizontal: 10,
-                    ),
-                    color: AppColors.lime,
-                    borderColor: AppColors.outline,
-                    onTap: () => _openForm(context, ReceiptType.transfer),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.swap_horiz_rounded,
-                          size: 19,
-                          color: AppColors.onLime,
-                        ),
-                        SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            'Cetak Bukti Transfer',
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.2,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.onLime,
-                              height: 1.15,
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: M3Card(
+                      customBorderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(6),
+                        topRight: Radius.circular(6),
+                        bottomLeft: Radius.circular(28),
+                        bottomRight: Radius.circular(6),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                        horizontal: 10,
+                      ),
+                      color: AppColors.lime,
+                      borderColor: AppColors.outline,
+                      onTap: () => _openForm(context, ReceiptType.transfer),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.swap_horiz_rounded,
+                            size: 19,
+                            color: AppColors.onLime,
+                          ),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Cetak Bukti\nTransfer',
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.2,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.onLime,
+                                height: 1.15,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 3),
-                Expanded(
-                  child: M3Card(
-                    customBorderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(6),
-                      topRight: Radius.circular(6),
-                      bottomLeft: Radius.circular(6),
-                      bottomRight: Radius.circular(28),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 16,
-                      horizontal: 10,
-                    ),
-                    color: AppColors.lime,
-                    borderColor: AppColors.outline,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        m3SlideRoute(
-                          SalesReceiptScreen(controller: controller),
-                        ),
-                      );
-                    },
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.receipt_outlined,
-                          size: 19,
-                          color: AppColors.onLime,
-                        ),
-                        SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            'Cetak Struk Penjualan',
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.2,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.onLime,
-                              height: 1.15,
+                  const SizedBox(width: 3),
+                  Expanded(
+                    child: M3Card(
+                      customBorderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(6),
+                        topRight: Radius.circular(6),
+                        bottomLeft: Radius.circular(6),
+                        bottomRight: Radius.circular(28),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                        horizontal: 10,
+                      ),
+                      color: AppColors.lime,
+                      borderColor: AppColors.outline,
+                      onTap: () {
+                        Navigator.of(context).push(
+                          m3SlideRoute(
+                            SalesReceiptScreen(controller: controller),
+                          ),
+                        );
+                      },
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.receipt_outlined,
+                            size: 19,
+                            color: AppColors.onLime,
+                          ),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Cetak Struk\nPenjualan',
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.2,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.onLime,
+                                height: 1.15,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 12),
 

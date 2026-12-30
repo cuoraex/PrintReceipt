@@ -1,13 +1,16 @@
 package com.printreceipt.print_receipt
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
@@ -17,10 +20,17 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        const val ACTION_OPEN_SHARED_IMAGE = "com.printreceipt.ACTION_OPEN_SHARED_IMAGE"
+        const val EXTRA_SHARED_IMAGE_PATH = "shared_image_path"
+        const val ACTION_SHARE_TARGET_CHOSEN = "com.printreceipt.ACTION_SHARE_TARGET_CHOSEN"
+    }
+
     private val browserChannelName = "com.printreceipt/browser"
     private val bluetoothChannelName = "com.printreceipt/bluetooth"
     private val themeChannelName = "com.printreceipt/theme"
     private val filesChannelName = "com.printreceipt/files"
+    private val shareChannelName = "com.printreceipt/share"
     private val themePrefsName = "printreceipt_theme_prefs"
     private val themeDarkKey = "is_dark_theme"
     private val launchBgColorKey = "launch_bg_color"
@@ -28,25 +38,60 @@ class MainActivity : FlutterActivity() {
     private val reqCreateBackup = 4101
     private val reqOpenBackup = 4102
     private val reqPickBackupFolder = 4103
+    private val reqCreateBinaryFile = 4104
 
     private var bluetoothChannel: MethodChannel? = null
+    private var shareChannel: MethodChannel? = null
+    private var filesChannel: MethodChannel? = null
+    private var pendingSharedImagePath: String? = null
     private var pendingFileResult: MethodChannel.Result? = null
     private var pendingBackupContent: String? = null
+    private var pendingBinaryBytes: ByteArray? = null
+
+    private val shareTargetReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_SHARE_TARGET_CHOSEN) return
+            filesChannel?.invokeMethod("onShareTargetChosen", true)
+        }
+    }
 
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            val state = intent.getIntExtra(
-                BluetoothAdapter.EXTRA_STATE,
-                BluetoothAdapter.ERROR,
-            )
-            when (state) {
-                BluetoothAdapter.STATE_OFF,
-                BluetoothAdapter.STATE_TURNING_OFF -> {
-                    bluetoothChannel?.invokeMethod("onBluetoothStateChanged", false)
+            when (intent?.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(
+                        BluetoothAdapter.EXTRA_STATE,
+                        BluetoothAdapter.ERROR,
+                    )
+                    when (state) {
+                        BluetoothAdapter.STATE_OFF,
+                        BluetoothAdapter.STATE_TURNING_OFF -> {
+                            bluetoothChannel?.invokeMethod("onBluetoothStateChanged", false)
+                        }
+                        BluetoothAdapter.STATE_ON -> {
+                            bluetoothChannel?.invokeMethod("onBluetoothStateChanged", true)
+                        }
+                    }
                 }
-                BluetoothAdapter.STATE_ON -> {
-                    bluetoothChannel?.invokeMethod("onBluetoothStateChanged", true)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val device: BluetoothDevice? =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(
+                                BluetoothDevice.EXTRA_DEVICE,
+                                BluetoothDevice::class.java,
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        }
+                    try {
+                        val address = device?.address
+                        if (!address.isNullOrBlank()) {
+                            bluetoothChannel?.invokeMethod("onDeviceDisconnected", address)
+                        }
+                    } catch (_: SecurityException) {
+                        // Missing BLUETOOTH_CONNECT permission; ignore safely.
+                    }
                 }
             }
         }
@@ -65,6 +110,25 @@ class MainActivity : FlutterActivity() {
             )
         }
         super.onCreate(savedInstanceState)
+        captureSharedImagePath(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val path = captureSharedImagePath(intent)
+        if (path != null) {
+            shareChannel?.invokeMethod("onSharedImage", path)
+        }
+    }
+
+    private fun captureSharedImagePath(src: Intent?): String? {
+        if (src?.action != ACTION_OPEN_SHARED_IMAGE) return null
+        val path = src.getStringExtra(EXTRA_SHARED_IMAGE_PATH)
+        if (path.isNullOrBlank()) return null
+        pendingSharedImagePath = path
+        src.removeExtra(EXTRA_SHARED_IMAGE_PATH)
+        return path
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -95,9 +159,27 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             bluetoothChannelName,
         )
+        shareChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            shareChannelName,
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getPendingSharedImage" -> {
+                        val path = pendingSharedImagePath
+                        pendingSharedImagePath = null
+                        result.success(path)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         registerReceiver(
             bluetoothStateReceiver,
-            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            IntentFilter().apply {
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            },
         )
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, themeChannelName)
@@ -127,12 +209,21 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, filesChannelName)
+        val shareFilter = IntentFilter(ACTION_SHARE_TARGET_CHOSEN)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(shareTargetReceiver, shareFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(shareTargetReceiver, shareFilter)
+        }
+
+        filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, filesChannelName)
+        filesChannel!!
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "saveJsonFile" -> {
                         val fileName = call.argument<String>("fileName") ?: "printreceipt_backup.json"
                         val content = call.argument<String>("content") ?: ""
+                        val mimeType = call.argument<String>("mimeType") ?: "application/json"
                         if (pendingFileResult != null) {
                             result.error("BUSY", "Operasi file lain sedang berjalan", null)
                             return@setMethodCallHandler
@@ -142,7 +233,7 @@ class MainActivity : FlutterActivity() {
                         try {
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
-                                type = "application/json"
+                                type = mimeType
                                 putExtra(Intent.EXTRA_TITLE, fileName)
                             }
                             @Suppress("DEPRECATION")
@@ -150,6 +241,35 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             pendingFileResult = null
                             pendingBackupContent = null
+                            result.error("LAUNCH_FAILED", e.message, null)
+                        }
+                    }
+                    "saveBinaryFile" -> {
+                        val fileName = call.argument<String>("fileName") ?: "PrintReceipt_Laporan.xlsx"
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val mimeType = call.argument<String>("mimeType")
+                            ?: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        if (pendingFileResult != null) {
+                            result.error("BUSY", "Operasi file lain sedang berjalan", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingFileResult = result
+                        pendingBinaryBytes = bytes
+                        try {
+                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = mimeType
+                                putExtra(Intent.EXTRA_TITLE, fileName)
+                            }
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqCreateBinaryFile)
+                        } catch (e: Exception) {
+                            pendingFileResult = null
+                            pendingBinaryBytes = null
                             result.error("LAUNCH_FAILED", e.message, null)
                         }
                     }
@@ -255,7 +375,26 @@ class MainActivity : FlutterActivity() {
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            startActivity(Intent.createChooser(shareIntent, title))
+                            val chooserIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                                val callbackIntent = Intent(ACTION_SHARE_TARGET_CHOSEN).apply {
+                                    setPackage(packageName)
+                                }
+                                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                                } else {
+                                    PendingIntent.FLAG_UPDATE_CURRENT
+                                }
+                                val pendingIntent = PendingIntent.getBroadcast(
+                                    this,
+                                    4199,
+                                    callbackIntent,
+                                    flags,
+                                )
+                                Intent.createChooser(shareIntent, title, pendingIntent.intentSender)
+                            } else {
+                                Intent.createChooser(shareIntent, title)
+                            }
+                            startActivity(chooserIntent)
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("SHARE_FAILED", e.message, null)
@@ -333,6 +472,26 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
+            reqCreateBinaryFile -> {
+                val callback = pendingFileResult
+                val bytes = pendingBinaryBytes
+                pendingFileResult = null
+                pendingBinaryBytes = null
+                if (callback == null) return
+                if (resultCode != Activity.RESULT_OK || data?.data == null || bytes == null) {
+                    callback.success(false)
+                    return
+                }
+                try {
+                    contentResolver.openOutputStream(data.data!!)?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
+                    callback.success(true)
+                } catch (e: Exception) {
+                    callback.error("WRITE_FAILED", e.message, null)
+                }
+            }
             reqCreateBackup -> {
                 val callback = pendingFileResult
                 val content = pendingBackupContent
@@ -406,6 +565,11 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         try {
             unregisterReceiver(bluetoothStateReceiver)
+        } catch (_: Exception) {
+            // Receiver already unregistered.
+        }
+        try {
+            unregisterReceiver(shareTargetReceiver)
         } catch (_: Exception) {
             // Receiver already unregistered.
         }

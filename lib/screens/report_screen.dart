@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/app_controller.dart';
 import '../models/receipt_record.dart';
+import '../services/excel_export_service.dart';
 import '../services/receipt_formatter.dart';
 import '../theme/material3_theme.dart';
 import '../widgets/m3_components.dart';
@@ -175,6 +177,51 @@ class _ReportScreenState extends State<ReportScreen> {
     });
   }
 
+  static const _filesChannel = MethodChannel('com.printreceipt/files');
+
+  Future<void> _exportExcel(List<ReceiptRecord> items) async {
+    widget.controller.setSuppressResumeReconnect(true);
+    try {
+      final s = widget.controller.settings;
+      final label = _periodLabel;
+      final bytes = ExcelExportService.buildWorkbook(
+        storeName: s.storeName,
+        storePhone: s.storePhone,
+        periodLabel: label,
+        receipts: items,
+      );
+      final safePeriod = label
+          .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final saved = await _filesChannel.invokeMethod<bool>(
+        'saveBinaryFile',
+        {
+          'fileName': 'PrintReceipt_Laporan_$safePeriod.xlsx',
+          'bytes': bytes,
+          'mimeType':
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      );
+      if (!mounted) return;
+      if (saved == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Laporan Excel (.xlsx) berhasil disimpan.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengekspor Excel: $e')),
+      );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        widget.controller.setSuppressResumeReconnect(false);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Material3Background(
@@ -185,16 +232,44 @@ class _ReportScreenState extends State<ReportScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: false,
-          title: Text(
-            'Laporan Struk',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink,
-              letterSpacing: -0.3,
-            ),
-          ),
+          leadingWidth: 56,
+          leading: const M3BackButton(),
+          title: const Text('Laporan Struk'),
           centerTitle: true,
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: Center(
+                child: M3Card(
+                  borderRadius: 999,
+                  padding: EdgeInsets.zero,
+                  color: AppColors.surfaceContainerLow,
+                  borderColor: AppColors.outlineVariant,
+                  onTap: () {
+                    final start = _rangeStart;
+                    final end = _rangeEndExclusive;
+                    final items = widget.controller.receipts
+                        .where(
+                          (r) =>
+                              !r.createdAt.isBefore(start) &&
+                              r.createdAt.isBefore(end),
+                        )
+                        .toList();
+                    _exportExcel(items);
+                  },
+                  child: SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: Icon(
+                      Icons.file_download_outlined,
+                      size: 20,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         body: ListenableBuilder(
           listenable: widget.controller,

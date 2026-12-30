@@ -181,6 +181,14 @@ ThemeData buildMaterial3Theme([
       backgroundColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
+      centerTitle: true,
+      titleTextStyle: TextStyle(
+        fontFamily: 'Google Sans',
+        fontSize: 23.4,
+        fontWeight: FontWeight.w700,
+        color: AppColors.ink,
+        letterSpacing: -0.4,
+      ),
       systemOverlayStyle: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
@@ -190,12 +198,30 @@ ThemeData buildMaterial3Theme([
             isDark ? Brightness.light : Brightness.dark,
       ),
     ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return AppColors.onLime;
+        return AppColors.inkSubtle;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return AppColors.lime;
+        return AppColors.surfaceContainer;
+      }),
+      trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return AppColors.outline.withValues(alpha: 0.45);
+        }
+        return AppColors.outlineVariant.withValues(alpha: 0.6);
+      }),
+    ),
     sliderTheme: SliderThemeData(
+      // ignore: deprecated_member_use
       year2023: false,
-      activeTrackColor: AppColors.lime,
+      activeTrackColor: AppColors.isDark ? AppColors.lime : AppColors.outline,
       inactiveTrackColor: AppColors.outlineVariant,
-      thumbColor: AppColors.lime,
-      overlayColor: AppColors.lime.withValues(alpha: 0.22),
+      thumbColor: AppColors.isDark ? AppColors.lime : AppColors.outline,
+      overlayColor: (AppColors.isDark ? AppColors.lime : AppColors.outline)
+          .withValues(alpha: 0.22),
       trackHeight: 10,
       thumbSize: const WidgetStatePropertyAll(Size(6, 30)),
       trackGap: 6,
@@ -203,6 +229,7 @@ ThemeData buildMaterial3Theme([
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
+      dismissDirection: DismissDirection.horizontal,
       backgroundColor: AppColors.darkCard,
       contentTextStyle: const TextStyle(
         fontFamily: 'Google Sans',
