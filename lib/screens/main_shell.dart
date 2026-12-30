@@ -28,6 +28,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   static const _shareChannel = MethodChannel('com.printreceipt/share');
   final _ocrService = const ReceiptOcrService();
 
+  final _productsKey = GlobalKey<ProductsScreenState>();
   int _tabIndex = 0;
   int _prevIndex = 0;
   bool _wasPaused = false;
@@ -345,7 +346,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     final movingForward = _tabIndex >= _prevIndex;
     final pages = [
       HomeScreen(key: const ValueKey(0), controller: widget.controller),
-      ProductsScreen(key: const ValueKey(1), controller: widget.controller),
+      ProductsScreen(key: _productsKey, controller: widget.controller),
       PrinterScreen(key: const ValueKey(2), controller: widget.controller),
       SettingsScreen(key: const ValueKey(3), controller: widget.controller),
     ];
@@ -362,6 +363,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                     null);
         if (isEditingText) {
           focus.unfocus();
+          return;
+        }
+        if (_tabIndex == 1 &&
+            (_productsKey.currentState?.isSelecting ?? false)) {
+          _productsKey.currentState!.exitSelection();
           return;
         }
         if (_tabIndex != 0) {

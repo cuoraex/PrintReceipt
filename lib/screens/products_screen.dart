@@ -12,15 +12,18 @@ class ProductsScreen extends StatefulWidget {
   final AppController controller;
 
   @override
-  State<ProductsScreen> createState() => _ProductsScreenState();
+  State<ProductsScreen> createState() => ProductsScreenState();
 }
 
-class _ProductsScreenState extends State<ProductsScreen> {
+class ProductsScreenState extends State<ProductsScreen> {
   final _searchCtrl = TextEditingController();
   String? _openSwipeId;
   final Set<String> _selectedIds = {};
 
-  bool get _isSelecting => _selectedIds.isNotEmpty;
+  bool get isSelecting => _selectedIds.isNotEmpty;
+  bool get _isSelecting => isSelecting;
+
+  void exitSelection() => _exitSelection();
 
   void _toggleSelection(String id) {
     setState(() {
@@ -234,14 +237,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 .where((p) => p.name.toLowerCase().contains(query))
                 .toList();
 
-        return PopScope(
-          canPop: !_isSelecting,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && _isSelecting) {
-              _exitSelection();
-            }
-          },
-          child: ListView(
+        return ListView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 114),
           children: [
             if (_isSelecting)
@@ -580,7 +576,6 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 }),
               ),
             ],
-          ),
         );
       },
     );
